@@ -1,5 +1,5 @@
 //@version=6
-// Versie: 1.28.0 - zie CHANGELOG.md voor de wijzigingsgeschiedenis.
+// Versie: 1.28.1 - zie CHANGELOG.md voor de wijzigingsgeschiedenis.
 //
 // Alle berekeningen (Support/Resistance, Targets, signalen, SL, TP en de
 // Range-check) draaien via request.security() altijd op het 30m-timeframe van
@@ -17,7 +17,7 @@ indicator("Trade Lijnen Nasdaq (SL/S/R)", overlay=true, max_lines_count=30, max_
 // ============================================================
 // VERSIE-INFO
 // ============================================================
-scriptVersion = input.string("1.28.0", "Versie", options=["1.28.0"], group="Info")
+scriptVersion = input.string("1.28.1", "Versie", options=["1.28.1"], group="Info")
 
 // ============================================================
 // REKENFEED: alle berekeningen (levels, signalen, SL/TP, Range-check) kunnen
@@ -456,7 +456,10 @@ f_htfPick(array<float> lv, array<int> tm, float ref, float minDistance, int dir,
 
 // Trade Mogelijkheid voor een signaal, dir = 1 (Long) of -1 (Short).
 // Retourneert [tp, rangeRR, r, ok, reden].
-f_tradeCheck(float entry, float sl, float target, int dir, float body2) =>
+// 1.28.1: brkLevel = het doorbroken niveau (break-grens). Ligt de entry (close
+// van de breakout-candle) niet voorbij dat niveau, dan is er geen breakout en
+// is de trade niet mogelijk, ook als Range en R kloppen. na = geen controle.
+f_tradeCheck(float entry, float sl, float target, int dir, float body2, float brkLevel) =>
     r           = (entry - sl) * dir
     rangeAvail  = (target - entry) * dir
     rangeNeeded = minRangeRR * r
@@ -464,14 +467,17 @@ f_tradeCheck(float entry, float sl, float target, int dir, float body2) =>
     rTooLarge   = maxROn and r > maxRPoints
     rejTicks    = -body2 * dir / tickSize
     rejected    = rejectionOn and not na(body2) and rejTicks >= rejectionTicks
+    noBreak     = not na(brkLevel) and (entry - brkLevel) * dir <= 0
     string reason = ""
+    if noBreak
+        reason := "Close " + str.tostring(entry, format.mintick) + " niet voorbij level " + str.tostring(brkLevel, format.mintick)
     if not rangeOk
-        reason := "Range " + f_fmtRR(rangeAvail / r) + "R < " + str.tostring(minRangeRR, "#.##") + "R (" + str.tostring(rangeAvail, format.mintick) + " < " + str.tostring(rangeNeeded, format.mintick) + ")"
+        reason := reason + (reason != "" ? "\n" : "") + "Range " + f_fmtRR(rangeAvail / r) + "R < " + str.tostring(minRangeRR, "#.##") + "R (" + str.tostring(rangeAvail, format.mintick) + " < " + str.tostring(rangeNeeded, format.mintick) + ")"
     if rTooLarge
         reason := reason + (reason != "" ? "\n" : "") + "R " + str.tostring(r, format.mintick) + " > max " + str.tostring(maxRPoints, "#.##") + " punten"
     if rejected
         reason := reason + (reason != "" ? "\n" : "") + "Rejection candle 15m (" + str.tostring(rejTicks, "#") + " ticks >= " + str.tostring(rejectionTicks) + ")"
-    [entry + dir * tpRR * r, r > 0 ? rangeAvail / r : na, r, r > 0 and rangeOk and not rTooLarge and not rejected, reason]
+    [entry + dir * tpRR * r, r > 0 ? rangeAvail / r : na, r, r > 0 and rangeOk and not rTooLarge and not rejected and not noBreak, reason]
 
 // ============================================================
 // ALLE BEREKENINGEN op 30m (via request.security)
@@ -708,8 +714,15 @@ f_calc30m() =>
         altBody2 = alt30 ? body2 : float(na)
         if bullishBreakNow or bearishBreakNow
             altValid := false
-        if altOn and bullishBreakNow and not na(prevTargetResistance)
-            [aTp, aRangeRR, aR, aOk, aReason] = f_tradeCheck(altClose, altLow - slOffset, prevTargetResistance, 1, altBody2)
+        // 1.28.1: de andere variant bestaat alleen als zijn eigen close ook door
+        // het level gaat. Na een vroeg 15m-signaal kan de 30m-candle weer terug
+        // boven Support / onder Resistance sluiten: dan is er geen 30m-breakout
+        // en geen 30m-kolom (XAUUSD 30-11-2026 06:45: 15m-close 3650.09 onder
+        // 3651.67, 30m-close 3662.84 erboven; gaf entry 3662.84 met R 0.68).
+        altBreakL = altClose > bullishLevel
+        altBreakS = altClose < bearishLevel
+        if altOn and bullishBreakNow and altBreakL and not na(prevTargetResistance)
+            [aTp, aRangeRR, aR, aOk, aReason] = f_tradeCheck(altClose, altLow - slOffset, prevTargetResistance, 1, altBody2, bullishLevel)
             altValid   := true
             altEntry   := altClose
             altSL      := altLow - slOffset
@@ -718,8 +731,8 @@ f_calc30m() =>
             altRangeRR := aRangeRR
             altOk      := aOk
             altReason  := aReason
-        if altOn and bearishBreakNow and not na(prevTargetSupport)
-            [aTp, aRangeRR, aR, aOk, aReason] = f_tradeCheck(altClose, altHigh + slOffset, prevTargetSupport, -1, altBody2)
+        if altOn and bearishBreakNow and altBreakS and not na(prevTargetSupport)
+            [aTp, aRangeRR, aR, aOk, aReason] = f_tradeCheck(altClose, altHigh + slOffset, prevTargetSupport, -1, altBody2, bearishLevel)
             altValid   := true
             altEntry   := altClose
             altSL      := altHigh + slOffset
@@ -758,7 +771,7 @@ f_calc30m() =>
 
         // --- Trade Mogelijkheid ---
         if bullishBreakNow and not na(prevTargetResistance)
-            [lTp, lRangeRR, lR, lOk, lReason] = f_tradeCheck(brkClose, brkLow - slOffset, prevTargetResistance, 1, brkBody2)
+            [lTp, lRangeRR, lR, lOk, lReason] = f_tradeCheck(brkClose, brkLow - slOffset, prevTargetResistance, 1, brkBody2, bullishLevel)
             longTP         := lTp
             longRangeRR    := lRangeRR
             longEntry      := brkClose
@@ -768,7 +781,7 @@ f_calc30m() =>
             longReasonText := lReason
 
         if bearishBreakNow and not na(prevTargetSupport)
-            [sTp, sRangeRR, sR, sOk, sReason] = f_tradeCheck(brkClose, brkHigh + slOffset, prevTargetSupport, -1, brkBody2)
+            [sTp, sRangeRR, sR, sOk, sReason] = f_tradeCheck(brkClose, brkHigh + slOffset, prevTargetSupport, -1, brkBody2, bearishLevel)
             shortTP         := sTp
             shortRangeRR    := sRangeRR
             shortEntry      := brkClose
@@ -871,7 +884,7 @@ pvShort = signal15On and pvCheck and not linesFrozen and not na(pvBearLevel) and
 pvFire  = pvLong or pvShort
 pvDir   = pvLong ? 1 : -1
 pvSL    = pvLong ? pvL - slOffset : pvH + slOffset
-[pvTp, pvRangeRR, pvR, pvOk, pvReason] = f_tradeCheck(pvC, pvSL, pvLong ? calcTargetResistance : calcTargetSupport, pvDir, float(na))
+[pvTp, pvRangeRR, pvR, pvOk, pvReason] = f_tradeCheck(pvC, pvSL, pvLong ? calcTargetResistance : calcTargetSupport, pvDir, float(na), pvLong ? pvBullLevel : pvBearLevel)
 
 // Weergavewaarden: normaal die van f_calc30m, bij een vroeg 15m-signaal die
 // van het 15m-signaal. drawNow = moment om de signaal-lijnen te herbouwen.

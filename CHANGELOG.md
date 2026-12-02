@@ -3,6 +3,12 @@
 Alle noemenswaardige wijzigingen aan `trade_lines.pine` worden hier bijgehouden.
 Versienummering volgt [Semantic Versioning](https://semver.org/lang/nl/) (MAJOR.MINOR.PATCH).
 
+## 1.28.1 — 2026-11-30
+
+### Correcties
+- **De 30m-variant verschijnt alleen nog als de 30m-candle zelf ook door het level sluit** (beide scripts). Sinds 1.25.0 werd na een vroeg 15m-signaal (breakout op de 1e 15m-candle) bij de 30m-close altijd een 30m-variant berekend, ook als de 30m-candle weer terug boven Support of onder Resistance sloot. Dan was er geen 30m-breakout, maar kwam er wel een 30m-kolom in de tabel met een onzinnige entry en R. Voorbeeld XAUUSD 30-11-2026: short-break op de 1e 15m-candle (close 3650.09 onder 3651.67); de 30m-candle sloot op 3662.84, boven het level. De tabel toonde een 30m-short met entry 3662.84, SL 3663.52, R 0.68 en status "mogelijk". Nu: geen 30m-kolom, alleen het 15m-signaal.
+- **Extra controle in de trade-check**: ligt de entry (close van de breakout-candle) niet voorbij het doorbroken level, dan is de trade "niet mogelijk" met de reden `Close … niet voorbij level …`, ook als Range en R kloppen. Geldt voor het 15m-signaal, het 30m-signaal, de andere variant en het vroege 15m-signaal. In normale gevallen verandert er niets: een signaal ontstaat alleen als de close door het level gaat.
+
 ## 1.28.0 — 2026-11-24
 
 ### Alerts

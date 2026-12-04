@@ -3,6 +3,11 @@
 Alle noemenswaardige wijzigingen aan `trade_lines.pine` worden hier bijgehouden.
 Versienummering volgt [Semantic Versioning](https://semver.org/lang/nl/) (MAJOR.MINOR.PATCH).
 
+## 1.28.2 — 2026-12-04
+
+### Instellingen
+- **Nasdaq: standaard *Maximaal toegestane R (punten)* van 110 naar 1000** (`trade_lines_nasdaq.pine`). De coachwaarde 110 speelt niet meer; met 1000 begrenst de regel in de praktijk niet. De tooltip (beide scripts) en de handleiding zijn bijgewerkt. XAUUSD blijft 10. Op bestaande charts blijft de daar opgeslagen waarde staan.
+
 ## 1.28.1 — 2026-11-30
 
 ### Correcties

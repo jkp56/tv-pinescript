@@ -238,7 +238,7 @@ Voorstel:
 - Nieuwe instelling **"Instrumentprofiel": Automatisch (standaard) / Handmatig.**
 - **Automatisch:** het script herkent het symbool en gebruikt de waarden uit HANDLEIDING.md (groep Lotgrootte, "Instellingen per instrument"):
   - ticker bevat XAU (XAUUSD, GOLD) → goud: SL-buffer 50, fallback target 100, min. afstand Target 300, body-toleranties 50/50, max R 10 punten, rejection 50, contractgrootte 100, commissie 6;
-  - NAS100, US100, NAS100USD → Nasdaq: 200, 700, 2100, 350/350, 110, 350, 1, 0;
+  - NAS100, US100, NAS100USD → Nasdaq: 200, 700, 2100, 350/350, 1000, 350, 1, 0;
   - iets anders → de handmatige instellingen.
 - **Handmatig:** zoals nu, de waarden uit het Inputs-tabblad.
 - Het actieve profiel zichtbaar op de chart (bijv. "Profiel: Nasdaq (auto)").

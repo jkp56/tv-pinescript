@@ -1,5 +1,5 @@
 //@version=6
-// Versie: 1.28.2 - zie CHANGELOG.md voor de wijzigingsgeschiedenis.
+// Versie: 1.29.0 - zie CHANGELOG.md voor de wijzigingsgeschiedenis.
 //
 // Alle berekeningen (Support/Resistance, Targets, signalen, SL, TP en de
 // Range-check) draaien via request.security() altijd op het 30m-timeframe van
@@ -17,7 +17,7 @@ indicator("Trade Lijnen XAUUSD (SL/S/R)", overlay=true, max_lines_count=30, max_
 // ============================================================
 // VERSIE-INFO
 // ============================================================
-scriptVersion = input.string("1.28.2", "Versie", options=["1.28.2"], group="Info")
+scriptVersion = input.string("1.29.0", "Versie", options=["1.29.0"], group="Info")
 
 // ============================================================
 // REKENFEED: alle berekeningen (levels, signalen, SL/TP, Range-check) kunnen
@@ -73,6 +73,8 @@ tickOffset     = input.int(50, "SL: aantal ticks van wick", minval=1, group="Sto
 lineLen        = input.int(5, "SL/TP/doorbroken: lengte lijn tot label (aantal 30m-candles vanaf breakout)", minval=1, group="Stop Loss lijnen")
 slSignalWindow = input.int(1, "SL: lijn actief na signaal (aantal 30m-candles)", minval=1, group="Stop Loss lijnen", tooltip="Hoe lang (in 30m-candles, de signaal-candle telt mee) de SL-, TP- en break-lijnen zichtbaar blijven. Binnen dit venster telt na een MOGELIJKE trade geen nieuw signaal in dezelfde richting. Na 'Trade niet mogelijk' telt een breakout van een verder liggend niveau wel direct (doorschuiven).")
 showAltLines   = input.bool(true, "Breakout om :00/:30: ook SL/TP-lijnen van de andere variant (dun gestippeld)", group="Stop Loss lijnen", tooltip="Om :00/:30 sluiten 15m en 30m tegelijk. De variant uit 'Breakout om :00/:30 ... SL/TP-lijnen van' krijgt de gewone dikke gestreepte lijnen; de andere variant dunne, lichtere gestippelde lijnen met een kort label (15m)/(30m). Alleen als die andere variant mogelijk is.")
+slDistUnitSize = input.float(0.1, "SL-afstand in label: grootte van 1 eenheid (prijs)", minval=0.000001, step=0.01, group="Stop Loss lijnen", tooltip="Het SL-label toont de afstand entry - SL (= R) in deze eenheid, en in dollars (koersverschil per eenheid, XAUUSD: per ounce), plus het risico in dollars en de lotgrootte volgens de groep Lotgrootte. XAUUSD: 0.1 (1 pip = 0,10, dus 10 punten = 100 pips). Nasdaq (US100 / NAS100): 1 (indexpunten).")
+slDistUnitName = input.string("pips", "SL-afstand in label: naam eenheid", group="Stop Loss lijnen")
 longColor      = input.color(color.new(color.green, 0), "Kleur Long SL", group="Stop Loss lijnen")
 shortColor     = input.color(color.new(color.red, 0), "Kleur Short SL", group="Stop Loss lijnen")
 
@@ -160,6 +162,22 @@ f_lots(float r) =>
 f_lotText(float r) =>
     [lots, riskUsd, tooSmall] = f_lots(r)
     "\nLot " + str.tostring(lots, "0.00") + " · risico $" + str.tostring(riskUsd, "0.00") + " (" + str.tostring(riskUsd / accountSize * 100, "0.00") + "%)" + (tooSmall ? " · min. lot, boven je risico!" : "")
+
+// 1.29.0: SL-afstand (R = entry - SL) in dollars: het koersverschil per
+// eenheid (XAUUSD: per ounce), omgerekend naar USD, plus het risico bij de
+// berekende lotgrootte (incl. commissie, zelfde als het TP-label).
+// Bijv. " $17.55 · risico $88.05 (0.05 lot)".
+f_slUsdText(float r) =>
+    string txt = ""
+    if not na(r) and r > 0
+        [lots, riskUsd, tooSmall] = f_lots(r)
+        txt := " $" + str.tostring(r * quoteToUsd, "0.00") + " · risico $" + str.tostring(riskUsd, "0.00") + " (" + str.tostring(lots, "0.00") + " lot)"
+    txt
+
+// 1.29.0: SL-afstand in de eenheid uit de instellingen en in dollars,
+// bijv. " · 175.5 pips · $17.55 · risico $88.05 (0.05 lot)".
+f_slDistText(float r) =>
+    na(r) or r <= 0 ? "" : " · " + str.tostring(r / slDistUnitSize, "#.#") + " " + slDistUnitName + " ·" + f_slUsdText(r)
 
 f_fmtRR(float x) =>
     na(x) ? "-" : str.tostring(math.floor(x * 100) / 100, "0.00")
@@ -1136,7 +1154,7 @@ if showSL and drawNow
 
     if dSlShow and noTradeMsg == ""
         slColor = dSlLong ? longColor : shortColor
-        slText  = (dSlLong ? "Long SL" : "Short SL") + dTag15 + srcTag + ": " + str.tostring(dSlValue, format.mintick)
+        slText  = (dSlLong ? "Long SL" : "Short SL") + dTag15 + srcTag + ": " + str.tostring(dSlValue, format.mintick) + f_slDistText(dR)
         slLine  := line.new(dLineStart, dSlValue, labelTime, dSlValue, xloc.bar_time, extend.none, slColor, line.style_dashed, 2)
         slLabel := label.new(labelTime, dSlValue, slText, xloc.bar_time, yloc.price, color.new(slColor, 80), label.style_label_left, slColor, size.small)
 
@@ -1144,7 +1162,7 @@ if showSL and drawNow
     // mogelijk is), op de hoogte van de SL net voorbij de wick. Bij een 30m-
     // signaal op de 15m-chart staat hij bij de 1e van de twee 15m-candles.
     if (dLongSig or dShortSig) and not na(dSlValue)
-        boLabel := label.new(dLineStart, dSlValue, "BO" + dTag15, xloc.bar_time, yloc.price, color.new(dSlLong ? longColor : shortColor, 0), dSlLong ? label.style_label_up : label.style_label_down, color.white, size.small)
+        boLabel := label.new(dLineStart, dSlValue, "BO" + dTag15 + f_slUsdText(dR), xloc.bar_time, yloc.price, color.new(dSlLong ? longColor : shortColor, 0), dSlLong ? label.style_label_up : label.style_label_down, color.white, size.small)
 
 // ============================================================
 // TP-lijn
@@ -1192,7 +1210,7 @@ if showSL and drawNow
         aSlCol   = color.new(dualLong ? longColor : shortColor, 35)
         aTpCol   = color.new(tpColor, 35)
         altSlLine  := line.new(altStart, dualASL, labelTime, dualASL, xloc.bar_time, extend.none, aSlCol, line.style_dotted, 1)
-        altSlLabel := label.new(labelTime, dualASL, (dualLong ? "Long SL" : "Short SL") + altTag + srcTag + ": " + str.tostring(dualASL, format.mintick), xloc.bar_time, yloc.price, color.new(color.black, 100), label.style_label_left, aSlCol, size.small)
+        altSlLabel := label.new(labelTime, dualASL, (dualLong ? "Long SL" : "Short SL") + altTag + srcTag + ": " + str.tostring(dualASL, format.mintick) + f_slDistText(dualAR), xloc.bar_time, yloc.price, color.new(color.black, 100), label.style_label_left, aSlCol, size.small)
         if showTradeCheck
             altTpLine  := line.new(altStart, dualATP, labelTime, dualATP, xloc.bar_time, extend.none, aTpCol, line.style_dotted, 1)
             altTpLabel := label.new(labelTime, dualATP, "TP" + altTag + srcTag + ": " + str.tostring(dualATP, format.mintick) + " · R " + str.tostring(dualAR, format.mintick), xloc.bar_time, yloc.price, color.new(color.black, 100), label.style_label_left, aTpCol, size.small)

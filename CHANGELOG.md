@@ -3,6 +3,12 @@
 Alle noemenswaardige wijzigingen aan `trade_lines.pine` worden hier bijgehouden.
 Versienummering volgt [Semantic Versioning](https://semver.org/lang/nl/) (MAJOR.MINOR.PATCH).
 
+## 1.29.0 — 2026-12-09
+
+### Weergave
+- **Het SL-label toont de SL-afstand en het risico in dollars** (beide scripts), ook het dunne label van de andere variant. Voorbeeld XAUUSD (R 17.55): `Long SL: 3756.32 · 175.5 pips · $17.55 · risico $88.05 (0.05 lot)`. De afstand is R (entry − SL) gedeeld door de eenheid uit de nieuwe instellingen *SL-afstand in label: grootte van 1 eenheid* (XAUUSD 0.1 = 1 pip, Nasdaq 1 = 1 punt) en *naam eenheid* (`pips` / `punten`). Het eerste dollarbedrag is de SL-afstand zelf in USD (koersverschil per eenheid, XAUUSD: per ounce). Daarna het risico in dollars bij de lotgrootte uit de groep Lotgrootte, incl. commissie, met die lotgrootte (zelfde berekening als in het TP-label).
+- **De BO-marker toont de SL-afstand in dollars, het risico en de lotgrootte**, bijv. `BO (15m) $17.55 · risico $88.05 (0.05 lot)` (ook als de trade niet mogelijk is).
+
 ## 1.28.2 — 2026-12-04
 
 ### Instellingen

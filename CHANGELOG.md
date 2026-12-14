@@ -3,6 +3,11 @@
 Alle noemenswaardige wijzigingen aan `trade_lines.pine` worden hier bijgehouden.
 Versienummering volgt [Semantic Versioning](https://semver.org/lang/nl/) (MAJOR.MINOR.PATCH).
 
+## 1.30.0 — 2026-12-14
+
+### Weergave
+- **Een vroeg 15m-signaal blijft op de 15m-chart niet meer te lang staan** (beide scripts). Een breakout op de 1e 15m-candle van een 30m-candle stond tot nu toe nog een hele 30m-candle ná de 30m-close van de BO-candle op de chart (3 candles van 15m na de BO-candle). Nu telt de 30m-candle van de breakout als candle 1 van het venster `slSignalWindow`: met de standaardwaarde 1 verdwijnen BO-marker, SL-, TP- en doorbroken-lijnen en het blok "Trade niet mogelijk" of de tabel bij de 30m-close van de BO-candle. Een breakout bij de 30m-close (:00/:30) en de 30m-chart blijven gelijk. De blokkade van een nieuw signaal in dezelfde richting verandert niet.
+
 ## 1.29.0 — 2026-12-09
 
 ### Weergave

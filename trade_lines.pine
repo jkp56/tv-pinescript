@@ -1,5 +1,5 @@
 //@version=6
-// Versie: 1.30.0 - zie CHANGELOG.md voor de wijzigingsgeschiedenis.
+// Versie: 1.30.1 - zie CHANGELOG.md voor de wijzigingsgeschiedenis.
 //
 // Alle berekeningen (Support/Resistance, Targets, signalen, SL, TP en de
 // Range-check) draaien via request.security() altijd op het 30m-timeframe van
@@ -17,7 +17,7 @@ indicator("Trade Lijnen XAUUSD (SL/S/R)", overlay=true, max_lines_count=30, max_
 // ============================================================
 // VERSIE-INFO
 // ============================================================
-scriptVersion = input.string("1.30.0", "Versie", options=["1.30.0"], group="Info")
+scriptVersion = input.string("1.30.1", "Versie", options=["1.30.1"], group="Info")
 
 // ============================================================
 // REKENFEED: alle berekeningen (levels, signalen, SL/TP, Range-check) kunnen
@@ -71,7 +71,7 @@ srcTag         = usingOtherFeed ? " (" + (sourceExchange == "FX" ? "FXCM" : sour
 showSL         = input.bool(true, "Toon SL lijnen", group="Stop Loss lijnen")
 tickOffset     = input.int(50, "SL: aantal ticks van wick", minval=1, group="Stop Loss lijnen")
 lineLen        = input.int(5, "SL/TP/doorbroken: lengte lijn tot label (aantal 30m-candles vanaf breakout)", minval=1, group="Stop Loss lijnen")
-slSignalWindow = input.int(1, "SL: lijn actief na signaal (aantal 30m-candles)", minval=1, group="Stop Loss lijnen", tooltip="Hoe lang (in 30m-candles, de signaal-candle telt mee) de SL-, TP- en break-lijnen zichtbaar blijven. Vroeg 15m-signaal (1e 15m-candle) op de 15m-chart: de 30m-candle van de breakout telt als candle 1, dus bij 1 verdwijnt alles bij de 30m-close van die candle. Binnen dit venster telt na een MOGELIJKE trade geen nieuw signaal in dezelfde richting. Na 'Trade niet mogelijk' telt een breakout van een verder liggend niveau wel direct (doorschuiven).")
+slSignalWindow = input.int(1, "SL: lijn actief na signaal (aantal 30m-candles)", minval=1, group="Stop Loss lijnen", tooltip="Hoe lang (in 30m-candles, de signaal-candle telt mee) de SL-, TP- en break-lijnen zichtbaar blijven. Vroeg 15m-signaal (1e 15m-candle): de 30m-candle van de breakout telt als candle 1, dus bij 1 verdwijnt alles bij de 30m-close van die candle. Binnen dit venster telt na een MOGELIJKE trade geen nieuw signaal in dezelfde richting. Na 'Trade niet mogelijk' telt een breakout van een verder liggend niveau wel direct (doorschuiven).")
 showAltLines   = input.bool(true, "Breakout om :00/:30: ook SL/TP-lijnen van de andere variant (dun gestippeld)", group="Stop Loss lijnen", tooltip="Om :00/:30 sluiten 15m en 30m tegelijk. De variant uit 'Breakout om :00/:30 ... SL/TP-lijnen van' krijgt de gewone dikke gestreepte lijnen; de andere variant dunne, lichtere gestippelde lijnen met een kort label (15m)/(30m). Alleen als die andere variant mogelijk is.")
 slDistUnitSize = input.float(0.1, "SL-afstand in label: grootte van 1 eenheid (prijs)", minval=0.000001, step=0.01, group="Stop Loss lijnen", tooltip="Het SL-label toont de afstand entry - SL (= R) in deze eenheid, en in dollars (koersverschil per eenheid, XAUUSD: per ounce), plus het risico in dollars en de lotgrootte volgens de groep Lotgrootte. XAUUSD: 0.1 (1 pip = 0,10, dus 10 punten = 100 pips). Nasdaq (US100 / NAS100): 1 (indexpunten).")
 slDistUnitName = input.string("pips", "SL-afstand in label: naam eenheid", group="Stop Loss lijnen")
@@ -505,8 +505,7 @@ f_tradeCheck(float entry, float sl, float target, int dir, float body2, float br
 // ============================================================
 calcBarsCount = 5000
 
-// 1.30.0: hide15At30 = true op de 15m-chart (zie longActive).
-f_calc30m(bool hide15At30) =>
+f_calc30m() =>
     var float resistance       = na
     var float support          = na
     var float targetResistance = na
@@ -537,6 +536,8 @@ f_calc30m(bool hide15At30) =>
     var bool shortActive  = false
     var int  lastLongBar  = na
     var int  lastShortBar = na
+    // 1.30.1: leeftijd (in 30m-candles) van het laatste signaal; 0 = signaal-candle.
+    var int  sigAge       = na
 
     // blokkade voor de VOLGENDE 30m-candle (nodig voor het vroege
     // 15m-signaal op de chart, dat vóór de 30m-close beslist).
@@ -774,14 +775,10 @@ f_calc30m(bool hide15At30) =>
             shortBreakLevel  := bearishLevel
             shortBreakTarget := prevTargetSupport
 
-        // 1.30.0: op de 15m-chart telt bij een vroeg 15m-signaal (1e 15m-candle)
-        // de lopende 30m-candle al als candle 1 van het venster: het signaal
-        // stond er al sinds de 15m-close. Met venster 1 verdwijnen lijnen, marker
-        // en blok dus bij de 30m-close van de BO-candle, i.p.v. een 30m-candle later.
-        // Alleen weergave: de blokkade (wasActive/blockNext) blijft gelijk.
-        showWindow  = hide15At30 and sigHalf == 1 ? slSignalWindow - 1 : slSignalWindow
-        longActive  := not na(lastLongBar) and (bar_index - lastLongBar) < showWindow
-        shortActive := not na(lastShortBar) and (bar_index - lastShortBar) < showWindow
+        longActive  := not na(lastLongBar) and (bar_index - lastLongBar) < slSignalWindow
+        shortActive := not na(lastShortBar) and (bar_index - lastShortBar) < slSignalWindow
+        sigLastBar  = breakSide ? lastLongBar : lastShortBar
+        sigAge      := na(sigLastBar) ? na : bar_index - sigLastBar
         blockLongNext  := not na(lastLongBar) and (bar_index + 1 - lastLongBar) < slSignalWindow
         blockShortNext := not na(lastShortBar) and (bar_index + 1 - lastShortBar) < slSignalWindow
 
@@ -826,22 +823,12 @@ f_calc30m(bool hide15At30) =>
      shortTradeOk, shortTP, shortReasonText, shortRangeRR, shortEntry, shortR,
      sig15, blockLongNext, blockShortNext, sigHalf, longBody, shortBody,
      altValid, altEntry, altSL, altTP, altR, altRangeRR, altOk, altReason,
-     trSrc, tsSrc]
+     trSrc, tsSrc, sigAge]
 
-[calcResistance, calcSupport, calcTargetResistance, calcTargetSupport, calcRFallback, calcSFallback, calcTrFallback, calcTsFallback, calcRPivotTime, calcSPivotTime, calcTrPivotTime, calcTsPivotTime, calcRBarsBack, calcSBarsBack, calcTrBarsBack, calcTsBarsBack, calcBarTime, calcLongActive, calcShortActive, calcLongTrailSL, calcShortTrailSL, calcSlSide, calcLongBreakLevel, calcShortBreakLevel, calcLongBreakTarget, calcShortBreakTarget, calcBreakTime, calcBreakSide, calcLongTradeOk, calcLongTP, calcLongReasonText, calcLongRangeRR, calcLongEntry, calcLongR, calcShortTradeOk, calcShortTP, calcShortReasonText, calcShortRangeRR, calcShortEntry, calcShortR, calcSig15, calcBlockLongNext, calcBlockShortNext, calcSigHalf, calcLongBody, calcShortBody, calcAltValid, calcAltEntry, calcAltSL, calcAltTP, calcAltR, calcAltRangeRR, calcAltOk, calcAltReason, calcTrSrc, calcTsSrc] = request.security(calcTicker, calcTF, f_calc30m(timeframe.period == lowerTF), lookahead=barmerge.lookahead_off, calc_bars_count=calcBarsCount)
+[calcResistance, calcSupport, calcTargetResistance, calcTargetSupport, calcRFallback, calcSFallback, calcTrFallback, calcTsFallback, calcRPivotTime, calcSPivotTime, calcTrPivotTime, calcTsPivotTime, calcRBarsBack, calcSBarsBack, calcTrBarsBack, calcTsBarsBack, calcBarTime, calcLongActive, calcShortActive, calcLongTrailSL, calcShortTrailSL, calcSlSide, calcLongBreakLevel, calcShortBreakLevel, calcLongBreakTarget, calcShortBreakTarget, calcBreakTime, calcBreakSide, calcLongTradeOk, calcLongTP, calcLongReasonText, calcLongRangeRR, calcLongEntry, calcLongR, calcShortTradeOk, calcShortTP, calcShortReasonText, calcShortRangeRR, calcShortEntry, calcShortR, calcSig15, calcBlockLongNext, calcBlockShortNext, calcSigHalf, calcLongBody, calcShortBody, calcAltValid, calcAltEntry, calcAltSL, calcAltTP, calcAltR, calcAltRangeRR, calcAltOk, calcAltReason, calcTrSrc, calcTsSrc, calcSigAge] = request.security(calcTicker, calcTF, f_calc30m(), lookahead=barmerge.lookahead_off, calc_bars_count=calcBarsCount)
 
-// ============================================================
-// Waarschuwing bij niet-ondersteund timeframe.
-// ============================================================
-var label tfWarnLabel = na
-if barstate.islast
-    if not isSupportedTF
-        if na(tfWarnLabel)
-            tfWarnLabel := label.new(bar_index, high, "Trade Lijnen: alleen 30m en 15m worden ondersteund.\nSchakel naar 30m of 15m.", xloc.bar_index, yloc.abovebar, color.new(color.red, 0), label.style_label_down, color.white, size.normal)
-    else
-        label.delete(tfWarnLabel)
-        tfWarnLabel := na
-
+// 1.30.1: geen waarschuwingslabel meer op een ander timeframe dan 15m/30m;
+// het script tekent daar gewoon niets.
 var int lastDrawnBarTime = na
 // pas tekenen als de 30m-candle van de rekenfeed (calcBarTime)
 // ook op de chart zelf voorbij is: de chart-candle is gesloten
@@ -862,8 +849,15 @@ if not freezeOnValidTrade
 
 effectiveNewData = newData and not linesFrozen
 
-longSig    = calcLongActive and calcBreakSide
-shortSig   = calcShortActive and not calcBreakSide
+// 1.30.0/1.30.1: bij een vroeg 15m-signaal (1e 15m-candle) telt de 30m-candle
+// van de breakout al als candle 1 van het venster: het signaal stond er al
+// sinds de 15m-close (15m-chart) of live tijdens die candle (30m-chart). Met
+// venster 1 verdwijnen lijnen, marker en blok dus bij de 30m-close van de
+// BO-candle, i.p.v. een 30m-candle later. Op de 15m- en de 30m-chart.
+// Alleen weergave: de blokkade (blockNext) blijft gelijk.
+hideEarly15 = calcSigHalf == 1 and not na(calcSigAge) and calcSigAge >= slSignalWindow - 1
+longSig    = calcLongActive and calcBreakSide and not hideEarly15
+shortSig   = calcShortActive and not calcBreakSide and not hideEarly15
 sigTradeOk = (longSig and calcLongTradeOk) or (shortSig and calcShortTradeOk)
 
 // ============================================================
@@ -932,8 +926,8 @@ dEntry     = pvFire ? pvC : (longSig ? calcLongEntry : calcShortEntry)
 dR         = pvFire ? pvR : (longSig ? calcLongR : calcShortR)
 dBody      = pvFire ? math.abs(pvC - pvO) : (longSig ? calcLongBody : calcShortBody)
 dRangeRR   = pvFire ? pvRangeRR : (longSig ? calcLongRangeRR : calcShortRangeRR)
-calcLongSL  = calcLongActive and calcSlSide and not na(calcLongTrailSL)
-calcShortSL = calcShortActive and not calcSlSide and not na(calcShortTrailSL)
+calcLongSL  = calcLongActive and calcSlSide and not na(calcLongTrailSL) and not hideEarly15
+calcShortSL = calcShortActive and not calcSlSide and not na(calcShortTrailSL) and not hideEarly15
 dSlShow    = pvFire ? true : (calcLongSL or calcShortSL)
 dSlLong    = pvFire ? pvLong : calcLongSL
 dSlValue   = pvFire ? pvSL : (calcLongSL ? calcLongTrailSL : calcShortTrailSL)

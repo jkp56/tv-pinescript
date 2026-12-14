@@ -3,10 +3,19 @@
 Alle noemenswaardige wijzigingen aan `trade_lines.pine` worden hier bijgehouden.
 Versienummering volgt [Semantic Versioning](https://semver.org/lang/nl/) (MAJOR.MINOR.PATCH).
 
+## 1.30.1 — 2026-12-14
+
+### Weergave
+- **Het rode waarschuwingslabel "alleen 30m en 15m worden ondersteund" is weg** (beide scripts). Op een ander timeframe tekent het script nog steeds niets, maar zonder melding.
+
+### Correcties
+- **De wijziging uit 1.30.0 werkte niet** (beide scripts): het vroege 15m-signaal bleef op de 15m-chart nog steeds een 30m-candle te lang staan. De controle "staat dit op de 15m-chart?" zat binnen `request.security`, waar `timeframe.period` altijd het 30m-timeframe geeft. Die controle gebeurt nu op de chart zelf. Voorbeeld Nasdaq 14-12-2026: BO (15m) om 07:30; het blok "Long trade niet mogelijk (15m en 30m)" stond na 08:00 nog.
+- **Ook op de 30m-chart** verdwijnt een vroeg 15m-signaal nu bij de close van de 30m-candle waarin de breakout zat. Live zie je het tijdens die candle (vanaf de 15m-close); in de geschiedenis van de 30m-chart staat het niet meer.
+
 ## 1.30.0 — 2026-12-14
 
 ### Weergave
-- **Een vroeg 15m-signaal blijft op de 15m-chart niet meer te lang staan** (beide scripts). Een breakout op de 1e 15m-candle van een 30m-candle stond tot nu toe nog een hele 30m-candle ná de 30m-close van de BO-candle op de chart (3 candles van 15m na de BO-candle). Nu telt de 30m-candle van de breakout als candle 1 van het venster `slSignalWindow`: met de standaardwaarde 1 verdwijnen BO-marker, SL-, TP- en doorbroken-lijnen en het blok "Trade niet mogelijk" of de tabel bij de 30m-close van de BO-candle. Een breakout bij de 30m-close (:00/:30) en de 30m-chart blijven gelijk. De blokkade van een nieuw signaal in dezelfde richting verandert niet.
+- **Een vroeg 15m-signaal blijft op de 15m-chart niet meer te lang staan** (beide scripts). Een breakout op de 1e 15m-candle van een 30m-candle stond tot nu toe nog een hele 30m-candle ná de 30m-close van de BO-candle op de chart (3 candles van 15m na de BO-candle). Nu telt de 30m-candle van de breakout als candle 1 van het venster `slSignalWindow`: met de standaardwaarde 1 verdwijnen BO-marker, SL-, TP- en doorbroken-lijnen en het blok "Trade niet mogelijk" of de tabel bij de 30m-close van de BO-candle. Een breakout bij de 30m-close (:00/:30) blijft gelijk; voor de 30m-chart zie 1.30.1. De blokkade van een nieuw signaal in dezelfde richting verandert niet.
 
 ## 1.29.0 — 2026-12-09
 

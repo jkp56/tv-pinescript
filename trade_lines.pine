@@ -1,5 +1,5 @@
 //@version=6
-// Versie: 1.30.1 - zie CHANGELOG.md voor de wijzigingsgeschiedenis.
+// Versie: 1.31.0 - zie CHANGELOG.md voor de wijzigingsgeschiedenis.
 //
 // Alle berekeningen (Support/Resistance, Targets, signalen, SL, TP en de
 // Range-check) draaien via request.security() altijd op het 30m-timeframe van
@@ -17,7 +17,7 @@ indicator("Trade Lijnen XAUUSD (SL/S/R)", overlay=true, max_lines_count=30, max_
 // ============================================================
 // VERSIE-INFO
 // ============================================================
-scriptVersion = input.string("1.30.1", "Versie", options=["1.30.1"], group="Info")
+scriptVersion = input.string("1.31.0", "Versie", options=["1.31.0"], group="Info")
 
 // ============================================================
 // REKENFEED: alle berekeningen (levels, signalen, SL/TP, Range-check) kunnen
@@ -873,7 +873,19 @@ sigTradeOk = (longSig and calcLongTradeOk) or (shortSig and calcShortTradeOk)
 //   die wordt dan gecontroleerd. Historische 30m-candles zijn al gesloten en
 //   lopen via f_calc30m, zoals voorheen.
 // ============================================================
-[pv15C, pv15H, pv15L, pv15CPrev, pv15O] = request.security(calcTicker, lowerTF, [close, high, low, close[1], open], lookahead=barmerge.lookahead_off)
+// 1.31.0: de 15m-candles van de rekenfeed MET hun tijd, plus de twee vorige
+// (definitief afgesloten) 15m-candles. Het vroege 15m-signaal pakt de 15m-
+// candle met dezelfde tijd als de chart-candle: is de rekenfeed al naar de
+// volgende 15m-candle gegaan (FXCM eerder dan FTMO_OANDA), dan [1] in plaats
+// van de lopende candle. [1]/[2] dienen ook voor de nacontrole hieronder.
+[f0T, f0O, f0H, f0L, f0C, f1T, f1O, f1H, f1L, f1C, f2T, f2O, f2H, f2L, f2C] = request.security(calcTicker, lowerTF, [time, open, high, low, close, time[1], open[1], high[1], low[1], close[1], time[2], open[2], high[2], low[2], close[2]], lookahead=barmerge.lookahead_off)
+pvSel0    = f0T == time
+pvSel1    = not pvSel0 and f1T == time
+pv15C     = pvSel0 ? f0C : pvSel1 ? f1C : na
+pv15H     = pvSel0 ? f0H : pvSel1 ? f1H : na
+pv15L     = pvSel0 ? f0L : pvSel1 ? f1L : na
+pv15O     = pvSel0 ? f0O : pvSel1 ? f1O : na
+pv15CPrev = pvSel0 ? f1C : pvSel1 ? f2C : na
 [q30T, q30O, q30H, q30L, q30C] = request.security_lower_tf(calcTicker, lowerTF, [time, open, high, low, close])
 calcPrevClose = request.security(calcTicker, calcTF, close[1], lookahead=barmerge.lookahead_off)
 is15Chart   = timeframe.period == lowerTF
@@ -904,33 +916,185 @@ pvDir   = pvLong ? 1 : -1
 pvSL    = pvLong ? pvL - slOffset : pvH + slOffset
 [pvTp, pvRangeRR, pvR, pvOk, pvReason] = f_tradeCheck(pvC, pvSL, pvLong ? calcTargetResistance : calcTargetSupport, pvDir, float(na), pvLong ? pvBullLevel : pvBearLevel)
 
+// ============================================================
+// 1.31.0: NACONTROLE MET DEFINITIEVE CANDLES
+// Live tekent het script op de laatste tick van de chart-candle (FTMO_OANDA).
+// Op dat moment heeft de rekenfeed (FXCM) niet altijd al zijn laatste ticks
+// verwerkt, vooral in de geneste 15m-data. Entry, SL, R en Range staan dan op
+// een close die nog niet definitief was, en dat signaal bleef staan. Een chart
+// die later geladen wordt, rekent met de definitieve candles en kan een ander
+// oordeel geven (XAUUSD 16-12-2026, BO 07:15: live entry 3679.39, Range 1.47R
+// "niet mogelijk"; definitief 3679.69, Range 1.68R "mogelijk").
+// Daarom: zodra de rekenfeed de breakout-candle(s) heeft afgesloten (de 15m-
+// candles staan op [1]/[2]), rekent het script entry, SL, R, TP en Range,
+// en de andere variant (tabel), opnieuw uit met die definitieve candles,
+// tegen hetzelfde doorbroken niveau en Target. Wijkt dat af van wat getekend
+// is, dan tekent het script het signaal opnieuw. Alleen voor live getekende
+// signalen: in de geschiedenis zijn de candles al definitief.
+// s* = wat er nu getekend staat; k* = de gecorrigeerde waarden, die ook
+// gebruikt worden als f_calc30m hetzelfde signaal later opnieuw laat tekenen
+// (venster > 1), omdat de rekenfeed zelf de oude waarden kan blijven houden.
+// ============================================================
+var int    sDir    = 0
+var int    sHalf   = 0
+var bool   sPv     = false
+var bool   sLive   = false
+var int    sBoTime = na
+var float  sLvl    = na
+var float  sTgt    = na
+var bool   sSlShow = false
+var bool   sSlLong = false
+var float  sEntry  = na
+var float  sSL     = na
+var bool   sAValid = false
+var float  sAEntry = na
+var float  sASL    = na
+
+ms15  = timeframe.in_seconds(lowerTF) * 1000
+// 1e helft (BO-tijd) en 2e helft (BO-tijd + 15 min) van de BO-30m-candle,
+// alleen uit afgesloten 15m-candles van de rekenfeed ([1] of [2]).
+xH1on = not na(sBoTime) and (f1T == sBoTime or f2T == sBoTime)
+xH2on = not na(sBoTime) and f1T == sBoTime + ms15
+x1O   = f1T == sBoTime ? f1O : f2O
+x1H   = f1T == sBoTime ? f1H : f2H
+x1L   = f1T == sBoTime ? f1L : f2L
+x1C   = f1T == sBoTime ? f1C : f2C
+x2O   = f1O
+x2H   = f1H
+x2L   = f1L
+x2C   = f1C
+x30H  = math.max(x1H, x2H)
+x30L  = math.min(x1L, x2L)
+// Vroeg 15m-signaal: alleen de 1e helft nodig. Anders (signaal bij de
+// 30m-close) beide helften: de 30m-candle en de andere variant.
+xReady = isSupportedTF and sLive and sDir != 0 and not na(sTgt) and xH1on and (sPv or xH2on)
+// Breakout-candle zoals in f_calc30m: 1 = 1e 15m-candle, 2 = 2e 15m-candle,
+// 0 = de 30m-candle (rejection-check met de body van de 2e 15m-candle).
+xC     = sHalf == 1 ? x1C : x2C
+xH     = sHalf == 1 ? x1H : sHalf == 2 ? x2H : x30H
+xL     = sHalf == 1 ? x1L : sHalf == 2 ? x2L : x30L
+xO     = sHalf == 2 ? x2O : x1O
+xBody2 = sHalf == 0 ? x2C - x2O : float(na)
+xSL    = sDir == 1 ? xL - slOffset : xH + slOffset
+[xTp, xRng, xR, xOk, xWhy] = f_tradeCheck(xC, xSL, sTgt, sDir, xBody2, sLvl)
+// Andere variant: 15m gekozen -> de 30m-candle (met rejection-check), 30m
+// gekozen -> de 2e 15m-candle. In beide gevallen is de close die van de 2e
+// 15m-candle. Bestaat alleen als die close ook door het level gaat (1.28.1).
+xA30    = sHalf != 0
+xAC     = x2C
+xAH     = xA30 ? x30H : x2H
+xAL     = xA30 ? x30L : x2L
+xABody2 = xA30 ? x2C - x2O : float(na)
+xASL    = sDir == 1 ? xAL - slOffset : xAH + slOffset
+xAValid = not sPv and not na(xAC) and (sDir == 1 ? xAC > sLvl : xAC < sLvl)
+[xATp, xARng, xAR, xAOk, xAWhy] = f_tradeCheck(xAC, xASL, sTgt, sDir, xABody2, sLvl)
+
+f_neq(float a, float b) =>
+    na(a) != na(b) or (not na(a) and math.abs(a - b) >= tickSize / 2)
+xDiff  = f_neq(xC, sEntry) or f_neq(xSL, sSL) or (not sPv and (xAValid != sAValid or (xAValid and (f_neq(xAC, sAEntry) or f_neq(xASL, sASL)))))
+// Een nieuw signaal (f_calc30m of vroeg 15m) gaat voor.
+fixNow = xReady and xDiff and not effectiveNewData and not pvFire
+
+var int    kBoTime = na
+var int    kDir    = 0
+var float  kEntry  = na
+var float  kSL     = na
+var float  kTp     = na
+var float  kRng    = na
+var float  kR      = na
+var float  kBody   = na
+var bool   kOk     = false
+var string kWhy    = ""
+var bool   kAValid = false
+var float  kAEntry = na
+var float  kASL    = na
+var float  kATp    = na
+var float  kAR     = na
+var float  kARng   = na
+var bool   kAOk    = false
+var string kAWhy   = ""
+if fixNow
+    // vroeg 15m-signaal: niet bewaren; bij de 30m-close rekent f_calc30m de
+    // 1e 15m-candle (dan al lang definitief) zelf opnieuw uit.
+    kBoTime := sPv ? na : sBoTime
+    kDir    := sDir
+    kEntry  := xC
+    kSL     := xSL
+    kTp     := xTp
+    kRng    := xRng
+    kR      := xR
+    kBody   := math.abs(xC - xO)
+    kOk     := xOk
+    kWhy    := xWhy
+    kAValid := xAValid
+    kAEntry := xAC
+    kASL    := xASL
+    kATp    := xATp
+    kAR     := xAR
+    kARng   := xARng
+    kAOk    := xAOk
+    kAWhy   := xAWhy
+
 // Weergavewaarden: normaal die van f_calc30m, bij een vroeg 15m-signaal die
-// van het 15m-signaal. drawNow = moment om de signaal-lijnen te herbouwen.
-drawNow    = effectiveNewData or pvFire
-dLongSig   = pvFire ? pvLong : longSig
-dShortSig  = pvFire ? pvShort : shortSig
-dSig15     = pvFire ? true : calcSig15
-dBreakTime = pvFire ? time : calcBreakTime
+// van het 15m-signaal, bij de nacontrole (fixNow) het getekende signaal met
+// de gecorrigeerde waarden. drawNow = moment om de signaal-lijnen te herbouwen.
+drawNow    = effectiveNewData or pvFire or fixNow
+calcDir    = longSig ? 1 : shortSig ? -1 : 0
+// f_calc30m tekent hetzelfde (eerder gecorrigeerde) signaal opnieuw
+dKeep      = not fixNow and not pvFire and not na(kBoTime) and calcDir != 0 and calcDir == kDir and calcBreakTime == kBoTime
+dUseK      = fixNow or dKeep
+dIsPv      = fixNow ? sPv : pvFire
+dLongSig   = fixNow ? sDir == 1 : pvFire ? pvLong : longSig
+dShortSig  = fixNow ? sDir == -1 : pvFire ? pvShort : shortSig
+dSig15     = fixNow ? sHalf != 0 : pvFire ? true : calcSig15
+dBreakTime = fixNow ? sBoTime : pvFire ? time : calcBreakTime
 // begin van de signaal-lijnen en plaats van de BO-marker =
 // de candle waarvan de CLOSE de breakout bepaalt. Bij een 30m-signaal op de
 // 15m-chart is dat de 2e 15m-candle (de 30m-close = de close van die 15m-
 // candle); bij een 15m-signaal de 1e 15m-candle; op de 30m-chart de 30m-candle.
-dHalf      = pvFire ? 1 : calcSigHalf
+dHalf      = fixNow ? sHalf : pvFire ? 1 : calcSigHalf
 dLineStart = (dHalf != 1 and timeframe.period == lowerTF) ? dBreakTime + timeframe.in_seconds(lowerTF) * 1000 : dBreakTime
-dBreakLvl  = pvFire ? (pvLong ? pvBullLevel : pvBearLevel) : (longSig ? calcLongBreakLevel : calcShortBreakLevel)
-dBreakTgt  = pvFire ? (pvLong ? calcTargetResistance : calcTargetSupport) : (longSig ? calcLongBreakTarget : calcShortBreakTarget)
-dTradeOk   = pvFire ? pvOk : sigTradeOk
-dReason    = pvFire ? pvReason : (longSig ? calcLongReasonText : shortSig ? calcShortReasonText : "")
-dTP        = pvFire ? pvTp : (longSig ? calcLongTP : calcShortTP)
-dEntry     = pvFire ? pvC : (longSig ? calcLongEntry : calcShortEntry)
-dR         = pvFire ? pvR : (longSig ? calcLongR : calcShortR)
-dBody      = pvFire ? math.abs(pvC - pvO) : (longSig ? calcLongBody : calcShortBody)
-dRangeRR   = pvFire ? pvRangeRR : (longSig ? calcLongRangeRR : calcShortRangeRR)
+dBreakLvl  = fixNow ? sLvl : pvFire ? (pvLong ? pvBullLevel : pvBearLevel) : (longSig ? calcLongBreakLevel : calcShortBreakLevel)
+dBreakTgt  = fixNow ? sTgt : pvFire ? (pvLong ? calcTargetResistance : calcTargetSupport) : (longSig ? calcLongBreakTarget : calcShortBreakTarget)
+dTradeOk   = dUseK ? kOk : pvFire ? pvOk : sigTradeOk
+dReason    = dUseK ? kWhy : pvFire ? pvReason : (longSig ? calcLongReasonText : shortSig ? calcShortReasonText : "")
+dTP        = dUseK ? kTp : pvFire ? pvTp : (longSig ? calcLongTP : calcShortTP)
+dEntry     = dUseK ? kEntry : pvFire ? pvC : (longSig ? calcLongEntry : calcShortEntry)
+dR         = dUseK ? kR : pvFire ? pvR : (longSig ? calcLongR : calcShortR)
+dBody      = dUseK ? kBody : pvFire ? math.abs(pvC - pvO) : (longSig ? calcLongBody : calcShortBody)
+dRangeRR   = dUseK ? kRng : pvFire ? pvRangeRR : (longSig ? calcLongRangeRR : calcShortRangeRR)
 calcLongSL  = calcLongActive and calcSlSide and not na(calcLongTrailSL) and not hideEarly15
 calcShortSL = calcShortActive and not calcSlSide and not na(calcShortTrailSL) and not hideEarly15
-dSlShow    = pvFire ? true : (calcLongSL or calcShortSL)
-dSlLong    = pvFire ? pvLong : calcLongSL
-dSlValue   = pvFire ? pvSL : (calcLongSL ? calcLongTrailSL : calcShortTrailSL)
+dSlShow    = fixNow ? sSlShow : pvFire ? true : (calcLongSL or calcShortSL)
+dSlLong    = fixNow ? sSlLong : pvFire ? pvLong : calcLongSL
+dSlValue   = dUseK ? kSL : pvFire ? pvSL : (calcLongSL ? calcLongTrailSL : calcShortTrailSL)
+// andere variant (tabel en dunne lijnen)
+dAValid    = dUseK ? kAValid : calcAltValid
+dAEntry    = dUseK ? kAEntry : calcAltEntry
+dASL       = dUseK ? kASL : calcAltSL
+dATP       = dUseK ? kATp : calcAltTP
+dAR        = dUseK ? kAR : calcAltR
+dARng      = dUseK ? kARng : calcAltRangeRR
+dAOk       = dUseK ? kAOk : calcAltOk
+dAWhy      = dUseK ? kAWhy : calcAltReason
+
+// Vastleggen wat er getekend wordt (voor de nacontrole). Live getekend =
+// mogelijk nog niet definitief; een gecorrigeerde tekening is definitief.
+if drawNow
+    sDir    := dLongSig ? 1 : dShortSig ? -1 : 0
+    sHalf   := dHalf
+    sPv     := dIsPv
+    sLive   := barstate.isrealtime and not fixNow
+    sBoTime := dBreakTime
+    sLvl    := dBreakLvl
+    sTgt    := dBreakTgt
+    sSlShow := dSlShow
+    sSlLong := dSlLong
+    sEntry  := dEntry
+    sSL     := dSlValue
+    sAValid := not dIsPv and dAValid
+    sAEntry := dAEntry
+    sASL    := dASL
 // Signaal-timeframe in alle labels: (15m) of (30m).
 dTag15     = dSig15 ? " (15m)" : " (30m)"
 
@@ -1058,7 +1222,7 @@ var string dualAWhy  = ""
 if drawNow
     noTradeBlocked = showTradeCheck and (dLongSig or dShortSig) and not dTradeOk and dReason != ""
     noTradeMsg := noTradeBlocked ? (dLongSig ? "Long" : "Short") + " trade niet mogelijk" + dTag15 + srcTag + "\n" + dReason : ""
-    dualShow := showTradeCheck and not pvFire and (dLongSig or dShortSig) and calcAltValid
+    dualShow := showTradeCheck and not dIsPv and (dLongSig or dShortSig) and dAValid
     dualLong := dLongSig
     dualIs15 := dHalf != 0
     dualPE   := dEntry
@@ -1068,13 +1232,13 @@ if drawNow
     dualPRng := dRangeRR
     dualPOk  := dTradeOk
     dualPWhy := dReason
-    dualAE   := calcAltEntry
-    dualASL  := calcAltSL
-    dualAR   := calcAltR
-    dualATP  := calcAltTP
-    dualARng := calcAltRangeRR
-    dualAOk  := calcAltOk
-    dualAWhy := calcAltReason
+    dualAE   := dAEntry
+    dualASL  := dASL
+    dualAR   := dAR
+    dualATP  := dATP
+    dualARng := dARng
+    dualAOk  := dAOk
+    dualAWhy := dAWhy
     // 1.24.0: 15m en 30m allebei niet mogelijk -> geen tabel, alleen het korte
     // blok, ongeacht bkMode. Beide redenen staan erin, eerst 15m, dan 30m.
     if dualShow and not dualPOk and not dualAOk
@@ -1263,8 +1427,12 @@ if drawNow
 
 if effectiveNewData
     lastDrawnBarTime := calcBarTime
-    if freezeOnValidTrade and barstate.islast and sigTradeOk
+    if freezeOnValidTrade and barstate.islast and (dKeep ? kOk : sigTradeOk)
         linesFrozen := true
+
+// 1.31.0: na de nacontrole geldt het gecorrigeerde oordeel ook voor de freeze.
+if fixNow and freezeOnValidTrade
+    linesFrozen := kOk
 
 // Vroeg 15m-signaal met geldige trade bevriest ook (zelfde regel als hierboven).
 if freezeOnValidTrade and barstate.islast and pvFire and pvOk

@@ -3,6 +3,13 @@
 Alle noemenswaardige wijzigingen aan `trade_lines.pine` worden hier bijgehouden.
 Versienummering volgt [Semantic Versioning](https://semver.org/lang/nl/) (MAJOR.MINOR.PATCH).
 
+## 1.31.0 — 2026-12-16
+
+### Correcties
+- **Een live getekend signaal wordt gecorrigeerd zodra de definitieve candles binnen zijn** (beide scripts). Live tekent het script op de laatste tick van de chart-candle (FTMO_OANDA). De rekenfeed (FXCM) had op dat moment soms zijn laatste tick nog niet verwerkt, vooral in de geneste 15m-data. Entry, SL, R en Range stonden dan op een close die nog niet definitief was, en dat bleef zo staan. Een chart die later geopend werd, rekende met de definitieve candles en kon een ander oordeel geven. Voorbeeld XAUUSD 16-12-2026, BO (15m) 07:15, Short onder Support 3681.01: op de chart die live openstond entry 3679.39, R 3.73, Range 1.47R, "niet mogelijk"; op een later geopende chart entry 3679.69, R 3.43, Range 1.68R, "mogelijk".
+  Nu rekent het script, zodra de rekenfeed de breakout-candle(s) heeft afgesloten, entry, SL, R, TP, Range en de andere variant in de tabel opnieuw uit met de definitieve 15m-candles, tegen hetzelfde doorbroken niveau en Target. Wijkt dat af, dan worden lijnen, labels, BO-marker en tabel of blok opnieuw getekend. Geldt ook voor het vroege 15m-signaal op de 15m-chart. Staat *Lijnen bevriezen* aan, dan geldt na de correctie het gecorrigeerde oordeel.
+- **Vroeg 15m-signaal op de 15m-chart: altijd de juiste 15m-candle** (beide scripts). Was de rekenfeed bij de close van de chart-candle al naar de volgende 15m-candle gegaan, dan werd de lopende candle van de rekenfeed gebruikt in plaats van de breakout-candle. Het script kiest nu de 15m-candle met dezelfde tijd als de chart-candle.
+
 ## 1.30.1 — 2026-12-14
 
 ### Weergave

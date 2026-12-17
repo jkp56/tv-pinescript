@@ -1,0 +1,1433 @@
+//@version=6
+// Versie: 2.1.0 - zie CHANGELOG.md voor de wijzigingsgeschiedenis.
+//
+// Alle berekeningen (Support/Resistance, Targets, signalen, SL, TP en de
+// Range-check) draaien via request.security() altijd op het 30m-timeframe van
+// de rekenfeed. Lijnen/labels gebruiken tijd-coördinaten (xloc.bar_time),
+// zodat ze op zowel de 30m- als de 15m-chart op dezelfde plek staan.
+// Breakout-candle: elke 15m-candle die voorbij Support/Resistance sluit
+// (instelling "Breakout-candle"); entry, SL, R en TP komen van die 15m-candle.
+// 2.0.0: de chart beslist alleen op AFGESLOTEN candles van de rekenfeed. Een
+// signaal verschijnt bij de eerste tick nadat de rekenfeed de candle heeft
+// afgesloten (enkele seconden na de close), live en historisch gelijk.
+// Een breakout op de 1e 15m-candle van een 30m-candle verschijnt alleen op de
+// 15m-chart al na die 15m-candle; al het andere na de 30m-candle.
+// Alles wat getekend wordt, komt uit één toestand en wordt op de laatste bar
+// opnieuw getekend.
+// Andere timeframes dan 15m en 30m worden niet ondersteund.
+// Versie voor de Nasdaq (NAS100 / US100). De XAUUSD-versie is trade_lines_v2.pine: zelfde code, andere standaardwaarden.
+indicator("Trade Lijnen Nasdaq v2 (SL/S/R)", overlay=true, max_lines_count=30, max_labels_count=30, calc_bars_count=5000)
+
+// ============================================================
+// VERSIE-INFO
+// ============================================================
+scriptVersion = input.string("2.1.0", "Versie", options=["2.1.0"], group="Info")
+showDebug     = input.bool(false, "Toon statusregel (welke candle, welk signaal, definitief of niet)", group="Info", tooltip="Een regel rechtsonder: de laatst afgesloten 30m-candle van de rekenfeed, het getoonde signaal en of de definitieve 15m-candles binnen zijn. Handig om twee charts te vergelijken.")
+
+// ============================================================
+// REKENFEED: alle berekeningen (levels, signalen, SL/TP, Range-check) kunnen
+// op een andere broker-feed van hetzelfde symbool draaien dan de chart zelf.
+// Nasdaq: standaard op de feed van de chart, niet op FXCM.
+// ============================================================
+useSourceFeed  = input.bool(false, "Berekeningen op andere feed dan de chart", group="Rekenfeed")
+sourceExchange = input.string("", "Exchange-prefix van de rekenfeed (leeg = feed van de chart)", group="Rekenfeed")
+
+// ============================================================
+// FREEZE-TOGGLE
+// ============================================================
+freezeOnValidTrade = input.bool(false, "Lijnen bevriezen zodra een geldige trade ontstaat (handmatig uit/aan = reset)", group="Freeze")
+
+calcTF        = "30"
+lowerTF       = "15"
+isSupportedTF = timeframe.period == calcTF or timeframe.period == lowerTF
+
+// FTMO-namen eindigen op ".cash" (bijv. FTMO_OANDA:US100.CASH): dat
+// achtervoegsel valt weg en de basisnaam wordt naar FXCM vertaald.
+f_fxcmTicker(string tIn) =>
+    t = str.replace(str.upper(tIn), ".CASH", "")
+    switch t
+        "NAS100USD" => "NAS100"
+        "US100"     => "NAS100"
+        "US500"     => "SPX500"
+        "GER40"     => "GER30"
+        "JP225"     => "JPN225"
+        "EU50"      => "EUSTX50"
+        "HK50"      => "HKG33"
+        "US30USD"   => "US30"
+        "SPX500USD" => "SPX500"
+        "DE30EUR"   => "GER30"
+        "DE40EUR"   => "GER30"
+        "UK100GBP"  => "UK100"
+        "FR40EUR"   => "FRA40"
+        "EU50EUR"   => "EUSTX50"
+        "JP225USD"  => "JPN225"
+        "AU200AUD"  => "AUS200"
+        "HK33HKD"   => "HKG33"
+        "WTICOUSD"  => "USOIL"
+        "BCOUSD"    => "UKOIL"
+        => t
+
+usingOtherFeed = useSourceFeed and sourceExchange != "" and sourceExchange != syminfo.prefix
+calcTicker     = usingOtherFeed ? sourceExchange + ":" + (sourceExchange == "FX" ? f_fxcmTicker(syminfo.ticker) : syminfo.ticker) : syminfo.tickerid
+srcTag         = usingOtherFeed ? " (" + (sourceExchange == "FX" ? "FXCM" : sourceExchange) + ")" : ""
+
+// ============================================================
+// STOP LOSS LIJNEN
+// ============================================================
+showSL         = input.bool(true, "Toon SL lijnen", group="Stop Loss lijnen")
+tickOffset     = input.int(200, "SL: aantal ticks van wick", minval=1, group="Stop Loss lijnen")
+lineLen        = input.int(5, "SL/TP/doorbroken: lengte lijn tot label (aantal 30m-candles vanaf breakout)", minval=1, group="Stop Loss lijnen")
+slSignalWindow = input.int(1, "SL: lijn actief na signaal (aantal 30m-candles)", minval=1, group="Stop Loss lijnen", tooltip="Hoe lang (in 30m-candles, de signaal-candle telt mee) de SL-, TP- en break-lijnen zichtbaar blijven. Vroeg 15m-signaal (1e 15m-candle): de 30m-candle van de breakout telt als candle 1, dus bij 1 verdwijnt alles bij de 30m-close van die candle. Binnen dit venster telt na een MOGELIJKE trade geen nieuw signaal in dezelfde richting. Na 'Trade niet mogelijk' telt een breakout van een verder liggend niveau wel direct (doorschuiven).")
+showAltLines   = input.bool(true, "Breakout om :00/:30: ook SL/TP-lijnen van de andere variant (dun gestippeld)", group="Stop Loss lijnen", tooltip="Om :00/:30 sluiten 15m en 30m tegelijk. De variant uit 'Breakout om :00/:30 ... SL/TP-lijnen van' krijgt de gewone dikke gestreepte lijnen; de andere variant dunne, lichtere gestippelde lijnen met een kort label (15m)/(30m). Alleen als die andere variant mogelijk is.")
+slDistUnitSize = input.float(1.0, "SL-afstand in label: grootte van 1 eenheid (prijs)", minval=0.000001, step=0.01, group="Stop Loss lijnen", tooltip="Het SL-label toont de afstand entry - SL (= R) in deze eenheid, en in dollars (koersverschil per eenheid, XAUUSD: per ounce), plus het risico in dollars en de lotgrootte volgens de groep Lotgrootte. XAUUSD: 0.1 (1 pip = 0,10, dus 10 punten = 100 pips). Nasdaq (US100 / NAS100): 1 (indexpunten).")
+slDistUnitName = input.string("punten", "SL-afstand in label: naam eenheid", group="Stop Loss lijnen")
+longColor      = input.color(color.new(color.green, 0), "Kleur Long SL", group="Stop Loss lijnen")
+shortColor     = input.color(color.new(color.red, 0), "Kleur Short SL", group="Stop Loss lijnen")
+
+// ============================================================
+// RESISTANCE / SUPPORT
+// ============================================================
+maxScanBars      = input.int(450, "Max bars terugzoeken", minval=10, maxval=500, group="Support / Resistance")
+autoTargetTicks   = input.int(700, "Fallback afstand target lijnen (ticks, alleen als geen geldige overgang gevonden wordt)", minval=1, group="Support / Resistance")
+htfFallbackOn     = input.bool(true, "Geen Target op 30m: zoek verder op 1h en 4h", group="Support / Resistance", tooltip="Vindt het script binnen 'Max bars terugzoeken' geen geldig Target, dan zoekt het met dezelfde regels (body niet doorbroken, wick niet geraakt, minimale afstand) achtereenvolgens op 1h en 4h over de volledige beschikbare historie. Het dichtstbijzijnde geldige level boven Resistance resp. onder Support wordt het Target; het label toont het timeframe en de datum van de pivot. Pas als ook 4h niets oplevert, geldt de vaste fallback-afstand.")
+minTargetDistance   = input.int(2100, "Minimale afstand Target t.o.v. Resistance/Support (ticks)", minval=1, group="Support / Resistance")
+labelTextColor   = input.color(color.black, "Labelkleur (tekst)", group="Support / Resistance")
+excludeReversalCandle = input.bool(true, "Support/Resistance: reversal-candle uitsluiten van eigen invalidatie", group="Support / Resistance")
+bodyTolEnabled   = input.bool(false, "Body-tolerantie voor candle na de overgang", group="Support / Resistance")
+bodyTolTicks     = input.int(350, "Body-tolerantie (ticks)", minval=1, group="Support / Resistance")
+laterTolEnabled  = input.bool(false, "Body-tolerantie voor alle latere candles", group="Support / Resistance")
+laterTolTicks    = input.int(350, "Body-tolerantie latere candles (ticks)", minval=1, group="Support / Resistance")
+sessionGapOpen   = input.bool(true, "Overgang over dagsluiting/weekend: level = open van de reversal-candle", group="Support / Resistance")
+
+// ============================================================
+// SIGNAAL INSTELLINGEN
+// ============================================================
+breakPct = input.float(0.01, "Break-tolerantie: close voorbij S/R (% van het level)", minval=0, step=0.005, group="Signaal instellingen", tooltip="De close moet minimaal dit percentage voorbij Resistance/Support sluiten. Wicks tellen niet mee. 0,01% = ca. 0,40 op XAUUSD (~4000) en ca. 2,7 punt op NAS100 (~27000). Na te meten met de price range tool van TradingView.")
+
+// Breakout op de 1e 15m-candle van een 30m-candle.
+// Sluit die 15m-candle al voorbij S/R, dan is DAT het (enige) signaal:
+// entry = close van die 15m-candle, SL = low/high van die 15m-candle -/+ x
+// ticks, flip-candle = de 2e 15m-candle. Een 30m-signaal op dezelfde 30m-
+// candle vervalt dan. Op de 15m-chart verschijnt het signaal (lijnen)
+// direct bij het sluiten van de 1e 15m-candle; op de 30m-chart pas bij het
+// sluiten van de 30m-candle.
+bkMode     = input.string("15m", "Breakout om :00/:30 (15m en 30m sluiten tegelijk): SL/TP-lijnen van", options=["15m", "30m"], group="Signaal instellingen", tooltip="Om :00 en :30 sluiten de 15m- en de 30m-candle tegelijk. Volgens het tradeplan speel je standaard de 15m; bij een doji, een 15m-SL op het level, geen wick of een zwakke break-out de 30m. 15m: signaal, SL, TP, Range-check en flip-lijnen van de 2e 15m-candle. 30m: van de hele 30m-candle. De andere variant staat in de tabel. Een breakout om :15/:45 is altijd 15m.")
+every15 = bkMode == "15m"
+signal15On = input.bool(true, "Ook breakout op de 1e 15m-candle van de 30m (vroeg signaal)", group="Signaal instellingen", tooltip="Sluit de eerste 15m-candle van een 30m-candle al voorbij Resistance/Support, dan is dat het signaal (entry, SL en R van die 15m-candle). Op de 15m-chart verschijnt het na het sluiten van die 15m-candle; op de 30m-chart alleen via de 30m-candle (met venster 1 dus niet). Per breakout is er maar één signaal: 15m of 30m.")
+
+// ============================================================
+// TRADE MOGELIJKHEID: TP (bij ingestelde R/R) + Range-check
+// ============================================================
+// 1.20.1: de aan/uit-schakelaar voor de trade-check is vervallen; de check
+// (TP, Range, max R) is de kern van het tradeplan en staat altijd aan.
+// 1.27.0: alleen de max-R-regel kan uit (maxROn).
+showTradeCheck = true
+tpRR           = input.float(1.0, "TP: Risk/Reward ratio", minval=0.01, step=0.1, group="Trade Mogelijkheid")
+minRangeRR     = input.float(1.5, "Minimaal benodigde R/R-ruimte in de Range", minval=0.01, step=0.1, group="Trade Mogelijkheid")
+maxROn         = input.bool(true, "Maximaal toegestane R gebruiken", group="Trade Mogelijkheid", tooltip="Aan: is R (entry - SL) groter dan de waarde hieronder, dan is de trade niet mogelijk. Uit: geen maximum op R.")
+maxRPoints     = input.float(1000.0, "Maximaal toegestane R (punten)", minval=0.01, step=1, group="Trade Mogelijkheid", tooltip="Maximale afstand entry - SL in punten (prijseenheden), zoals de price range tool die toont. XAUUSD: 10 (= 100 pips, $10). Nasdaq (US100 / NAS100): 1000 (de coachwaarde 110 is losgelaten; 1000 begrenst in de praktijk niet). Stel per chart in.")
+rejectionOn    = input.bool(false, "Rejection candle (15m) maakt trade ongeldig (alleen bij 30m-signaal)", group="Trade Mogelijkheid")
+rejectionTicks   = input.int(350, "Rejection candle: minimale tegengestelde body (ticks)", minval=1, group="Trade Mogelijkheid")
+tpColor        = input.color(color.new(color.blue, 0), "Kleur TP-lijn", group="Trade Mogelijkheid")
+noTradeColor   = input.color(color.new(color.orange, 0), "Kleur 'Trade niet mogelijk'-blok", group="Trade Mogelijkheid")
+showTradeTable = input.bool(true, "Toon tabel 15m/30m en 'Trade niet mogelijk'-blok", group="Trade Mogelijkheid", tooltip="Uit: geen tabel en geen blok rechtsboven. Signalen, lijnen en labels blijven gewoon werken.")
+noTradePosStr  = input.string("Rechtsboven", "Positie 'Trade niet mogelijk'-blok", options=["Rechtsboven", "Rechtsmidden", "Rechtsonder", "Middenboven", "Middenonder", "Linksboven", "Linksmidden", "Linksonder"], group="Trade Mogelijkheid")
+
+// Flip-hulplijnen (alleen visueel, beslissen niets), vanaf de flip-candle
+// (de eerstvolgende candle na de breakout-candle). "Flip" = 0,12 x de body
+// van de breakout-candle terug vanaf de entry (Gann box: close = 0, open = 1).
+// "Te ver" = 0,6 x R voorbij de entry in de trade-richting (risk-to-reward).
+showFlipLines = input.bool(false, "Toon flip-hulplijnen (0,12 body terug / 0,6R door)", group="Flip-hulplijnen")
+flipMinRR     = input.float(0.12, "Flip: diepte terug vanaf de entry (deel van de body van de breakout-candle, Gann box)", minval=0.0, step=0.01, group="Flip-hulplijnen")
+flipMaxRR     = input.float(0.6, "Te ver zonder flip: voorbij de entry (R)", minval=0.0, step=0.05, group="Flip-hulplijnen")
+flipColor     = input.color(color.new(color.purple, 0), "Kleur flip-hulplijnen", group="Flip-hulplijnen")
+
+// ============================================================
+// LOTGROOTTE
+// ============================================================
+showLots     = input.bool(true, "Toon lotgrootte in TP-label", group="Lotgrootte")
+accountSize  = input.float(10000, "Accountgrootte ($)", minval=1, group="Lotgrootte")
+riskPct      = input.float(1.0, "Risico per trade (%)", minval=0.01, step=0.1, group="Lotgrootte")
+contractSize   = input.float(1, "Contractgrootte (eenheden per lot, Nasdaq = 1)", minval=0.000001, group="Lotgrootte")
+commPerLot   = input.float(0, "Commissie per lot ($)", minval=0, step=0.5, group="Lotgrootte")
+
+tickSize = syminfo.mintick
+slOffset = tickOffset * tickSize
+bodyTol  = bodyTolTicks * tickSize
+laterTol = laterTolEnabled ? laterTolTicks * tickSize : 0.0
+
+fxRate     = request.currency_rate(syminfo.currency, "USD", ignore_invalid_currency=true)
+quoteToUsd = syminfo.currency == "USD" ? 1.0 : nz(fxRate, 1.0)
+
+f_lots(float r) =>
+    perLot = r * contractSize * quoteToUsd + commPerLot
+    exact  = perLot > 0 ? accountSize * riskPct / 100 / perLot : na
+    lots   = math.max(math.floor(exact * 100 + 1e-9) / 100, 0.01)
+    [lots, lots * perLot, exact < 0.01]
+
+f_lotText(float r) =>
+    [lots, riskUsd, tooSmall] = f_lots(r)
+    "\nLot " + str.tostring(lots, "0.00") + " · risico $" + str.tostring(riskUsd, "0.00") + " (" + str.tostring(riskUsd / accountSize * 100, "0.00") + "%)" + (tooSmall ? " · min. lot, boven je risico!" : "")
+
+// 1.29.0: SL-afstand (R = entry - SL) in dollars: het koersverschil per
+// eenheid (XAUUSD: per ounce), omgerekend naar USD, plus het risico bij de
+// berekende lotgrootte (incl. commissie, zelfde als het TP-label).
+// Bijv. " $17.55 · risico $88.05 (0.05 lot)".
+f_slUsdText(float r) =>
+    string txt = ""
+    if not na(r) and r > 0
+        [lots, riskUsd, tooSmall] = f_lots(r)
+        txt := " $" + str.tostring(r * quoteToUsd, "0.00") + " · risico $" + str.tostring(riskUsd, "0.00") + " (" + str.tostring(lots, "0.00") + " lot)"
+    txt
+
+// 1.29.0: SL-afstand in de eenheid uit de instellingen en in dollars,
+// bijv. " · 175.5 pips · $17.55 · risico $88.05 (0.05 lot)".
+f_slDistText(float r) =>
+    na(r) or r <= 0 ? "" : " · " + str.tostring(r / slDistUnitSize, "#.#") + " " + slDistUnitName + " ·" + f_slUsdText(r)
+
+f_fmtRR(float x) =>
+    na(x) ? "-" : str.tostring(math.floor(x * 100) / 100, "0.00")
+
+max_bars_back(open, 500)
+max_bars_back(close, 500)
+max_bars_back(high, 500)
+max_bars_back(low, 500)
+max_bars_back(time, 500)
+
+// ============================================================
+// PURE HELPER FUNCTIES (ongewijzigd t.o.v. 1.11.0)
+// ============================================================
+f_bodyTop(i) => math.max(open[i], close[i])
+f_bodyBottom(i) => math.min(open[i], close[i])
+f_validBar(i) => open[i] > 0 and close[i] > 0 and high[i] > 0 and low[i] > 0
+
+f_sessionGap(i) => sessionGapOpen and time[i] - time[i + 1] > timeframe.in_seconds(calcTF) * 1000
+f_supportLevel(i) => f_sessionGap(i) ? open[i] : f_bodyBottom(i + 1)
+f_resistanceLevel(i) => f_sessionGap(i) ? open[i] : f_bodyTop(i + 1)
+
+f_safeHighest(length) =>
+    float m = na
+    for i = 0 to length - 1
+        if f_validBar(i)
+            m := na(m) ? high[i] : math.max(m, high[i])
+    m
+
+f_safeLowest(length) =>
+    float m = na
+    for i = 0 to length - 1
+        if f_validBar(i)
+            m := na(m) ? low[i] : math.min(m, low[i])
+    m
+
+f_supportBodyValid(i, candidate, minTo1, minTo2, excludeReversal) =>
+    bottomI = f_bodyBottom(i)
+    fullMin = excludeReversal ? minTo1 : (na(minTo1) ? bottomI : math.min(minTo1, bottomI))
+    bool valid = na(fullMin) or fullMin >= candidate - laterTol
+    if not valid and bodyTolEnabled and i >= 1
+        k = i - 1
+        restMin = excludeReversal ? minTo2 : (na(minTo2) ? bottomI : math.min(minTo2, bottomI))
+        if f_validBar(k) and close[k] > open[k] and f_bodyBottom(k) >= candidate - math.max(bodyTol, laterTol) and (na(restMin) or restMin >= candidate - laterTol)
+            valid := true
+    valid
+
+f_resistanceBodyValid(i, candidate, maxTo1, maxTo2, excludeReversal) =>
+    topI = f_bodyTop(i)
+    fullMax = excludeReversal ? maxTo1 : (na(maxTo1) ? topI : math.max(maxTo1, topI))
+    bool valid = na(fullMax) or fullMax <= candidate + laterTol
+    if not valid and bodyTolEnabled and i >= 1
+        k = i - 1
+        restMax = excludeReversal ? maxTo2 : (na(maxTo2) ? topI : math.max(maxTo2, topI))
+        if f_validBar(k) and close[k] < open[k] and f_bodyTop(k) <= candidate + math.max(bodyTol, laterTol) and (na(restMax) or restMax <= candidate + laterTol)
+            valid := true
+    valid
+
+f_wickValidAboveLevel(pivotOffset, level) =>
+    bool valid = true
+    if pivotOffset >= 2
+        for k = pivotOffset - 2 to 0
+            if f_validBar(k)
+                graced = k == pivotOffset - 2 and close[k] < open[k]
+                if not graced and high[k] >= level
+                    valid := false
+                    break
+    valid
+
+f_wickValidBelowLevel(pivotOffset, level) =>
+    bool valid = true
+    if pivotOffset >= 2
+        for k = pivotOffset - 2 to 0
+            if f_validBar(k)
+                graced = k == pivotOffset - 2 and close[k] > open[k]
+                if not graced and low[k] <= level
+                    valid := false
+                    break
+    valid
+
+f_autoResistance(maxScan, excludeReversal) =>
+    float level = na
+    int barsBack = na
+    float maxTo1 = na
+    float maxTo2 = na
+    for i = 0 to maxScan - 2
+        if f_validBar(i) and f_validBar(i + 1) and close[i + 1] > open[i + 1] and close[i] < open[i]
+            candidate = f_resistanceLevel(i)
+            if f_resistanceBodyValid(i, candidate, maxTo1, maxTo2, excludeReversal)
+                level := candidate
+                barsBack := i + 1
+                break
+        maxTo2 := maxTo1
+        if f_validBar(i)
+            maxTo1 := na(maxTo1) ? f_bodyTop(i) : math.max(maxTo1, f_bodyTop(i))
+    [level, barsBack]
+
+f_autoSupport(maxScan, excludeReversal) =>
+    float level = na
+    int barsBack = na
+    float minTo1 = na
+    float minTo2 = na
+    for i = 0 to maxScan - 2
+        if f_validBar(i) and f_validBar(i + 1) and close[i + 1] < open[i + 1] and close[i] > open[i]
+            candidate = f_supportLevel(i)
+            if f_supportBodyValid(i, candidate, minTo1, minTo2, excludeReversal)
+                level := candidate
+                barsBack := i + 1
+                break
+        minTo2 := minTo1
+        if f_validBar(i)
+            minTo1 := na(minTo1) ? f_bodyBottom(i) : math.min(minTo1, f_bodyBottom(i))
+    [level, barsBack]
+
+f_autoTargetResistance(maxScan, resistanceLevel, minDistance, excludeReversal) =>
+    float level = na
+    int barsBack = na
+    float shiftLevel = na
+    int shiftBarsBack = na
+    float maxTo1 = na
+    float maxTo2 = na
+    for i = 0 to maxScan - 2
+        if f_validBar(i) and f_validBar(i + 1) and close[i + 1] > open[i + 1] and close[i] < open[i]
+            candidate = f_resistanceLevel(i)
+            bodyValid = f_resistanceBodyValid(i, candidate, maxTo1, maxTo2, excludeReversal)
+            if bodyValid
+                if (candidate - resistanceLevel) >= minDistance and f_wickValidAboveLevel(i + 1, candidate)
+                    level := candidate
+                    barsBack := i + 1
+                    break
+                else
+                    shiftLevel := candidate
+                    shiftBarsBack := i + 1
+        maxTo2 := maxTo1
+        if f_validBar(i)
+            maxTo1 := na(maxTo1) ? f_bodyTop(i) : math.max(maxTo1, f_bodyTop(i))
+    [level, barsBack, shiftLevel, shiftBarsBack]
+
+f_autoTargetSupport(maxScan, supportLevel, minDistance, excludeReversal) =>
+    float level = na
+    int barsBack = na
+    float shiftLevel = na
+    int shiftBarsBack = na
+    float minTo1 = na
+    float minTo2 = na
+    for i = 0 to maxScan - 2
+        if f_validBar(i) and f_validBar(i + 1) and close[i + 1] < open[i + 1] and close[i] > open[i]
+            candidate = f_supportLevel(i)
+            bodyValid = f_supportBodyValid(i, candidate, minTo1, minTo2, excludeReversal)
+            if bodyValid
+                if (supportLevel - candidate) >= minDistance and f_wickValidBelowLevel(i + 1, candidate)
+                    level := candidate
+                    barsBack := i + 1
+                    break
+                else
+                    shiftLevel := candidate
+                    shiftBarsBack := i + 1
+        minTo2 := minTo1
+        if f_validBar(i)
+            minTo1 := na(minTo1) ? f_bodyBottom(i) : math.min(minTo1, f_bodyBottom(i))
+    [level, barsBack, shiftLevel, shiftBarsBack]
+
+// ============================================================
+// 1.23.0: TARGET-FALLBACK OP HOGERE TIMEFRAMES (1h -> 4h; Daily verwijderd in 1.25.0)
+// f_htfLevels draait via request.security() op het hogere timeframe en houdt
+// over de volledige historie alle nog niet doorbroken Resistance- en Support-
+// levels bij, met dezelfde regels als op 30m:
+// - Resistance: bullish -> bearish overgang, level = body-top van de pivot (na
+//   een sessie-gap: open van de reversal-candle). Ongeldig zodra een latere
+//   body erboven sluit (laterTol / bodyTol gelden net als op 30m).
+// - Wick: de candle direct na de reversal-candle mag het level raken als hij de
+//   respecterende kleur heeft; elke andere latere wick die het level raakt
+//   maakt het ongeschikt als Target (het level blijft wel bestaan).
+// - Support: spiegelbeeld.
+// Er wordt steeds alleen de VORIGE (gesloten) HTF-candle verwerkt, zodat een
+// nog lopende HTF-candle nooit meetelt (geen repainting, ook niet historisch).
+// Teruggegeven: de htfMaxOut dichtstbijzijnde levels per kant (Resistance
+// oplopend, Support aflopend), de pivot-tijden (negatief = wick geraakt) en
+// het begin van de lopende HTF-candle.
+// ============================================================
+// 1.26.0: 10 i.p.v. 40 doorgeven en per kant maximaal htfMaxKeep levels
+// bewaren (het verst van de koers liggende level valt af), om geheugen te
+// sparen. Het Target is vrijwel altijd een van de eerste paar levels.
+htfMaxOut  = 10
+htfMaxKeep = 150
+
+f_htfLevels() =>
+    var array<float> rL = array.new<float>()
+    var array<int>   rT = array.new<int>()
+    var array<int>   rB = array.new<int>()
+    var array<bool>  rW = array.new<bool>()
+    var array<float> sL = array.new<float>()
+    var array<int>   sT = array.new<int>()
+    var array<int>   sB = array.new<int>()
+    var array<bool>  sW = array.new<bool>()
+    if bar_index >= 2
+        o   = open[1]
+        c   = close[1]
+        h   = high[1]
+        l   = low[1]
+        bi  = bar_index - 1
+        top = math.max(o, c)
+        bot = math.min(o, c)
+        if rL.size() > 0
+            for j = rL.size() - 1 to 0
+                lv      = rL.get(j)
+                afterRv = bi == rB.get(j) + 1
+                tolOk   = bodyTolEnabled and afterRv and c < o and top <= lv + math.max(bodyTol, laterTol)
+                if top > lv + laterTol and not tolOk
+                    rL.remove(j)
+                    rT.remove(j)
+                    rB.remove(j)
+                    rW.remove(j)
+                else if rW.get(j) and h >= lv and not (afterRv and c < o)
+                    rW.set(j, false)
+        if sL.size() > 0
+            for j = sL.size() - 1 to 0
+                lv      = sL.get(j)
+                afterRv = bi == sB.get(j) + 1
+                tolOk   = bodyTolEnabled and afterRv and c > o and bot >= lv - math.max(bodyTol, laterTol)
+                if bot < lv - laterTol and not tolOk
+                    sL.remove(j)
+                    sT.remove(j)
+                    sB.remove(j)
+                    sW.remove(j)
+                else if sW.get(j) and l <= lv and not (afterRv and c > o)
+                    sW.set(j, false)
+        gap = sessionGapOpen and time[1] - time[2] > timeframe.in_seconds() * 1000
+        if close[2] > open[2] and c < o
+            rL.push(gap ? o : math.max(open[2], close[2]))
+            rT.push(time[2])
+            rB.push(bi)
+            rW.push(true)
+        if close[2] < open[2] and c > o
+            sL.push(gap ? o : math.min(open[2], close[2]))
+            sT.push(time[2])
+            sB.push(bi)
+            sW.push(true)
+        // begrenzen: Resistance het hoogste, Support het laagste level eruit
+        while rL.size() > htfMaxKeep
+            j = rL.indexof(rL.max())
+            rL.remove(j)
+            rT.remove(j)
+            rB.remove(j)
+            rW.remove(j)
+        while sL.size() > htfMaxKeep
+            j = sL.indexof(sL.min())
+            sL.remove(j)
+            sT.remove(j)
+            sB.remove(j)
+            sW.remove(j)
+    outRL = array.new<float>()
+    outRT = array.new<int>()
+    outSL = array.new<float>()
+    outST = array.new<int>()
+    if rL.size() > 0
+        ri = rL.sort_indices(order.ascending)
+        for k = 0 to math.min(htfMaxOut, ri.size()) - 1
+            idx = ri.get(k)
+            outRL.push(rL.get(idx))
+            outRT.push(rW.get(idx) ? rT.get(idx) : -rT.get(idx))
+    if sL.size() > 0
+        si = sL.sort_indices(order.descending)
+        for k = 0 to math.min(htfMaxOut, si.size()) - 1
+            idx = si.get(k)
+            outSL.push(sL.get(idx))
+            outST.push(sW.get(idx) ? sT.get(idx) : -sT.get(idx))
+    [outRL, outRT, outSL, outST, time]
+
+// Kiest uit de HTF-levels het dichtstbijzijnde geldige Target: minimaal
+// minDistance voorbij ref (dir = 1 boven Resistance, -1 onder Support), wick
+// niet geraakt op het HTF, en ook door geen enkele 30m-wick geraakt sinds het
+// begin van de lopende (nog niet verwerkte) HTF-candle.
+// Retourneert [level, pivotTime].
+f_htfPick(array<float> lv, array<int> tm, float ref, float minDistance, int dir, int htfStart) =>
+    float level = na
+    int   pTime = na
+    float ext = na
+    for i = 0 to maxScanBars - 1
+        if time[i] < htfStart
+            break
+        if f_validBar(i)
+            x = dir > 0 ? high[i] : low[i]
+            ext := na(ext) ? x : (dir > 0 ? math.max(ext, x) : math.min(ext, x))
+    if not na(ref) and not na(lv) and lv.size() > 0
+        for k = 0 to lv.size() - 1
+            l = lv.get(k)
+            t = tm.get(k)
+            if t > 0 and (l - ref) * dir >= minDistance and (na(ext) or (ext - l) * dir < 0)
+                level := l
+                pTime := t
+                break
+    [level, pTime]
+
+// Trade Mogelijkheid voor een signaal, dir = 1 (Long) of -1 (Short).
+// Retourneert [tp, rangeRR, r, ok, reden].
+// 1.28.1: brkLevel = het doorbroken niveau (break-grens). Ligt de entry (close
+// van de breakout-candle) niet voorbij dat niveau, dan is er geen breakout en
+// is de trade niet mogelijk, ook als Range en R kloppen. na = geen controle.
+f_tradeCheck(float entry, float sl, float target, int dir, float body2, float brkLevel) =>
+    r           = (entry - sl) * dir
+    rangeAvail  = (target - entry) * dir
+    rangeNeeded = minRangeRR * r
+    rangeOk     = rangeAvail >= rangeNeeded
+    rTooLarge   = maxROn and r > maxRPoints
+    rejTicks    = -body2 * dir / tickSize
+    rejected    = rejectionOn and not na(body2) and rejTicks >= rejectionTicks
+    noBreak     = not na(brkLevel) and (entry - brkLevel) * dir <= 0
+    string reason = ""
+    if noBreak
+        reason := "Close " + str.tostring(entry, format.mintick) + " niet voorbij level " + str.tostring(brkLevel, format.mintick)
+    if not rangeOk
+        reason := reason + (reason != "" ? "\n" : "") + "Range " + f_fmtRR(rangeAvail / r) + "R < " + str.tostring(minRangeRR, "#.##") + "R (" + str.tostring(rangeAvail, format.mintick) + " < " + str.tostring(rangeNeeded, format.mintick) + ")"
+    if rTooLarge
+        reason := reason + (reason != "" ? "\n" : "") + "R " + str.tostring(r, format.mintick) + " > max " + str.tostring(maxRPoints, "#.##") + " punten"
+    if rejected
+        reason := reason + (reason != "" ? "\n" : "") + "Rejection candle 15m (" + str.tostring(rejTicks, "#") + " ticks >= " + str.tostring(rejectionTicks) + ")"
+    [entry + dir * tpRR * r, r > 0 ? rangeAvail / r : na, r, r > 0 and rangeOk and not rTooLarge and not rejected and not noBreak, reason]
+
+// ============================================================
+// ALLE BEREKENINGEN op 30m (via request.security)
+// 1.26.0: alleen de laatste calcBarsCount 30m-candles worden berekend (gelijk
+// aan calc_bars_count in indicator()), om geheugen te sparen. Ruim genoeg voor
+// 'Max bars terugzoeken' (max 500). De 1h/4h-requests voor de Target-fallback
+// blijven over de volledige historie rekenen.
+// ============================================================
+calcBarsCount = 5000
+
+// 2.1.0: breakout-statistiek (instellingen hier, omdat de telling in f_calc30m zit)
+showStats    = input.bool(false, "Toon breakout-statistiek", group="Statistiek", tooltip="Tabel met het aantal breakouts over de berekende periode (ca. 5000 30m-candles van de rekenfeed), per richting en per breakout-candle, mogelijk / niet mogelijk. Telt met precies dezelfde regels en de huidige instellingen als de signalen op de chart.")
+statsFromHr  = input.int(6, "Statistiek: vanaf uur (NL-tijd)", minval=0, maxval=23, group="Statistiek", tooltip="Alleen breakouts op 30m-candles die in dit tijdvak beginnen (Europe/Amsterdam) worden geteld; 'vanaf' groter dan 'tot' loopt over middernacht. 0 tot 24 = de hele dag. 6 tot 22 = candles van 06:00 t/m 21:30; een breakout die om 22:00 sluit telt dus nog mee. De signalen zelf veranderen niet: een signaal buiten dit tijdvak kan nog steeds een later signaal blokkeren of laten doorschuiven.")
+statsToHr    = input.int(22, "Statistiek: tot uur (NL-tijd)", minval=1, maxval=24, group="Statistiek")
+statsPosStr  = input.string("Linksonder", "Positie statistiek", options=["Rechtsboven", "Rechtsmidden", "Rechtsonder", "Middenboven", "Middenonder", "Linksboven", "Linksmidden", "Linksonder"], group="Statistiek")
+statsSizeStr = input.string("Klein", "Tekstgrootte statistiek", options=["Klein", "Normaal", "Groot"], group="Statistiek")
+
+f_calc30m() =>
+    var float resistance       = na
+    var float support          = na
+    var float targetResistance = na
+    var float targetSupport    = na
+    var float prevResistance   = na
+    var float prevSupport      = na
+    var float prevTargetResistance = na
+    var float prevTargetSupport    = na
+    var rFallback  = bool(na)
+    var sFallback  = bool(na)
+    var trFallback = bool(na)
+    var tsFallback = bool(na)
+    // 1.23.0: timeframe waarop het Target gevonden is ("" = 30m of vaste fallback)
+    var string trSrc = ""
+    var string tsSrc = ""
+    var int   rPivotTime  = na
+    var int   sPivotTime  = na
+    var int   trPivotTime = na
+    var int   tsPivotTime = na
+    var int   rBarsBack   = na
+    var int   sBarsBack   = na
+    var int   trBarsBack  = na
+    var int   tsBarsBack  = na
+
+    var int barTime       = na
+
+    var bool longActive   = false
+    var bool shortActive  = false
+    var int  lastLongBar  = na
+    var int  lastShortBar = na
+    // 1.30.1: leeftijd (in 30m-candles) van het laatste signaal; 0 = signaal-candle.
+    var int  sigAge       = na
+
+    // blokkade voor de VOLGENDE 30m-candle (nodig voor het vroege
+    // 15m-signaal op de chart, dat vóór de 30m-close beslist).
+    var bool blockLongNext  = false
+    var bool blockShortNext = false
+
+    var float longTrailSL  = na
+    var float shortTrailSL = na
+    var slSide             = bool(na)
+
+    var float longBreakLevel  = na
+    var float shortBreakLevel = na
+    var float longBreakTarget  = na
+    var float shortBreakTarget = na
+    var int   breakTime       = na
+    var breakSide             = bool(na)
+    // kwam het laatste signaal van de 1e 15m-candle?
+    var bool  sig15           = false
+    // welke helft van de 30m-candle was de breakout-candle?
+    // 0 = de 30m-candle zelf, 1 = 1e 15m-candle, 2 = 2e 15m-candle.
+    var int   sigHalf         = 0
+
+    var bool   longTradeOk    = false
+    var float  longTP         = na
+    var string longReasonText = ""
+    var float  longRangeRR    = na
+    var float  longEntry      = na
+    var float  longR          = na
+    var float  longBody       = na
+
+    var bool   shortTradeOk    = false
+    var float  shortTP         = na
+    var string shortReasonText = ""
+    var float  shortRangeRR    = na
+    var float  shortEntry      = na
+    var float  shortR          = na
+    var float  shortBody       = na
+
+    // 1.18.0: bij een breakout om :00/:30 (15m en 30m sluiten tegelijk) de
+    // ANDERE variant (30m als de 15m gekozen is en omgekeerd), voor de tabel.
+    var bool   altValid   = false
+    var float  altEntry   = na
+    var float  altSL      = na
+    var float  altTP      = na
+    var float  altR       = na
+    var float  altRangeRR = na
+    var bool   altOk      = false
+    var string altReason  = ""
+
+    // 2.1.0: breakout-statistiek. Per richting (Long 0..9, Short 10..19):
+    //   +0/+1 30m-candle mogelijk/niet, +2/+3 1e 15m-candle mogelijk/niet,
+    //   +4/+5 2e 15m-candle (:00/:30) mogelijk/niet, +6 andere variant bestaat,
+    //   +7 andere variant mogelijk, +8 beide mogelijk, +9 alleen de andere variant mogelijk.
+    // Redenen 'niet mogelijk' (kunnen samen voorkomen): 20 close niet voorbij
+    //   level, 21 Range, 22 max R, 23 rejection, 24 geen Target.
+    // Naar de chart als tekst: "start,laatste breakout,n0,...,n24".
+    var array<int> stN = array.new<int>(25, 0)
+    var int    stFirst = na
+    var string stStr   = ""
+
+    // De 15m-candles binnen deze 30m-candle (geneste request op de
+    // rekenfeed). body2 = body van de 2e 15m-candle (rejection-check, zoals
+    // in 1.11.0). OHLC van de 1e 15m-candle, alleen als die echt op
+    // het begin van deze 30m-candle valt (niet na een gap).
+    [t15, o15, h15, l15, c15] = request.security_lower_tf(calcTicker, lowerTF, [time, open, high, low, close])
+    float body2  = c15.size() == 2 ? c15.last() - o15.last() : na
+    bool  has15a = c15.size() >= 1 ? t15.first() == time : false
+    float c15a   = has15a ? c15.first() : na
+    float h15a   = has15a ? h15.first() : na
+    float l15a   = has15a ? l15.first() : na
+    float o15a   = has15a ? o15.first() : na
+    // 2e 15m-candle (alleen als die echt op time + 15 min begint)
+    bool  has15b = c15.size() == 2 ? t15.last() == time + 15 * 60000 : false
+    // 2.0.0: de close van de 2e 15m-candle IS de 30m-close; die is betrouwbaarder
+    // dan de geneste 15m-data, die live een tick achter kan lopen.
+    float c15b   = has15b ? close : na
+    float h15b   = has15b ? h15.last() : na
+    float l15b   = has15b ? l15.last() : na
+    float o15b   = has15b ? o15.last() : na
+
+    // 1.23.0: hogere timeframes voor de Target-fallback (geneste requests).
+    [h1RL, h1RT, h1SL, h1ST, h1Start] = request.security(calcTicker, "60", f_htfLevels(), lookahead=barmerge.lookahead_off)
+    [h4RL, h4RT, h4SL, h4ST, h4Start] = request.security(calcTicker, "240", f_htfLevels(), lookahead=barmerge.lookahead_off)
+
+    if barstate.isconfirmed
+        barTime       := time
+
+        // --- Resistance / Support / Targets ---
+        prevResistance := resistance
+        prevSupport    := support
+        prevTargetResistance := targetResistance
+        prevTargetSupport    := targetSupport
+
+        [rawResistance, rBack] = f_autoResistance(maxScanBars, excludeReversalCandle)
+        [rawSupport, sBack]    = f_autoSupport(maxScanBars, excludeReversalCandle)
+
+        resistance := na(rawResistance) ? f_safeHighest(maxScanBars) : rawResistance
+        support    := na(rawSupport) ? f_safeLowest(maxScanBars) : rawSupport
+        rFallback  := na(rawResistance)
+        sFallback  := na(rawSupport)
+        rBarsBack  := na(rawResistance) ? maxScanBars : rBack
+        sBarsBack  := na(rawSupport) ? maxScanBars : sBack
+
+        [rawTargetResistance, trBack, rShiftLevel, rShiftBarsBack] = f_autoTargetResistance(maxScanBars, resistance, minTargetDistance * tickSize, excludeReversalCandle)
+        [rawTargetSupport, tsBack, sShiftLevel, sShiftBarsBack]    = f_autoTargetSupport(maxScanBars, support, minTargetDistance * tickSize, excludeReversalCandle)
+
+        if not na(rawTargetResistance) and not na(rShiftLevel)
+            resistance := rShiftLevel
+            rBarsBack  := rShiftBarsBack
+        if not na(rawTargetSupport) and not na(sShiftLevel)
+            support    := sShiftLevel
+            sBarsBack  := sShiftBarsBack
+
+        rPivotTime := time[rBarsBack]
+        sPivotTime := time[sBarsBack]
+
+        // 1.23.0: geen Target op 30m -> zoek op 1h, dan 4h (1.25.0: niet meer
+        // op Daily). Pas als ook 4h niets oplevert: vaste fallback-afstand.
+        fallbackTicks = math.max(autoTargetTicks, minTargetDistance)
+        minDist       = minTargetDistance * tickSize
+        float htfTr = na
+        int   htfTrT = na
+        string htfTrSrc = ""
+        float htfTs = na
+        int   htfTsT = na
+        string htfTsSrc = ""
+        // (altijd berekend, zodat de functies elke candle draaien; alleen
+        // gebruikt als er op 30m geen Target is)
+        [r1, rt1] = f_htfPick(h1RL, h1RT, resistance, minDist, 1, h1Start)
+        [r4, rt4] = f_htfPick(h4RL, h4RT, resistance, minDist, 1, h4Start)
+        [s1, st1] = f_htfPick(h1SL, h1ST, support, minDist, -1, h1Start)
+        [s4, st4] = f_htfPick(h4SL, h4ST, support, minDist, -1, h4Start)
+        if htfFallbackOn and na(rawTargetResistance)
+            htfTr    := not na(r1) ? r1 : r4
+            htfTrT   := not na(r1) ? rt1 : rt4
+            htfTrSrc := not na(r1) ? "1h" : not na(r4) ? "4h" : ""
+        if htfFallbackOn and na(rawTargetSupport)
+            htfTs    := not na(s1) ? s1 : s4
+            htfTsT   := not na(s1) ? st1 : st4
+            htfTsSrc := not na(s1) ? "1h" : not na(s4) ? "4h" : ""
+
+        targetResistance := not na(rawTargetResistance) ? rawTargetResistance : not na(htfTr) ? htfTr : resistance + fallbackTicks * tickSize
+        targetSupport    := not na(rawTargetSupport) ? rawTargetSupport : not na(htfTs) ? htfTs : support - fallbackTicks * tickSize
+        trFallback := na(rawTargetResistance) and na(htfTr)
+        tsFallback := na(rawTargetSupport) and na(htfTs)
+        trSrc      := htfTrSrc
+        tsSrc      := htfTsSrc
+        trBarsBack := not na(rawTargetResistance) ? trBack : na(htfTr) ? maxScanBars : na
+        tsBarsBack := not na(rawTargetSupport) ? tsBack : na(htfTs) ? maxScanBars : na
+        trPivotTime := not na(htfTr) ? htfTrT : time[nz(trBarsBack)]
+        tsPivotTime := not na(htfTs) ? htfTsT : time[nz(tsBarsBack)]
+
+        // --- Breakout-signalen (tegen de PRE-update Resistance/Support) ---
+        bullishLevel = prevResistance * (1 + breakPct / 100)
+        bearishLevel = prevSupport * (1 - breakPct / 100)
+
+        wasLongActive  = not na(lastLongBar) and (bar_index - lastLongBar) < slSignalWindow
+        wasShortActive = not na(lastShortBar) and (bar_index - lastShortBar) < slSignalWindow
+
+        // Doorschuiven (tradeplan): binnen het signaalvenster blokkeert een
+        // vorig signaal in dezelfde richting alleen als dat een MOGELIJKE trade
+        // was. Was het "Trade niet mogelijk", dan telt een breakout van een
+        // VERDER liggend niveau (hogere Resistance bij Long, lagere Support bij
+        // Short) direct als nieuw signaal. Een verspringende lijn op of terug
+        // richting het vorige niveau blijft geblokkeerd.
+        blockLong  = wasLongActive and (longTradeOk or na(longBreakLevel) or not (bullishLevel > longBreakLevel))
+        blockShort = wasShortActive and (shortTradeOk or na(shortBreakLevel) or not (bearishLevel < shortBreakLevel))
+
+        // 15m-breakout op de 1e 15m-candle van deze 30m-candle. De
+        // vorige close (close[1]) is de close van de vorige 30m-candle = de
+        // close van de 15m-candle vóór deze. Een 15m-signaal gaat vóór: dan
+        // telt de 30m-close van dezelfde candle niet meer (1 signaal).
+        long15  = signal15On and has15a and not na(prevResistance) and c15a > bullishLevel and close[1] <= bullishLevel and not blockLong
+        short15 = signal15On and has15a and not na(prevSupport) and c15a < bearishLevel and close[1] >= bearishLevel and not blockShort
+        any15   = long15 or short15
+
+        bullishBreakNow = long15 or (not any15 and not na(prevResistance) and close > bullishLevel and close[1] <= bullishLevel and not blockLong)
+        bearishBreakNow = short15 or (not any15 and not na(prevSupport) and close < bearishLevel and close[1] >= bearishLevel and not blockShort)
+
+        // Breakout-candle: de 1e 15m-candle, de 2e 15m-candle (modus "Elke
+        // 15m-candle": de 30m-close is de close van die 2e 15m-candle) of de
+        // 30m-candle zelf.
+        use15b   = not any15 and every15 and has15b
+        brkClose = any15 ? c15a : use15b ? c15b : close
+        brkHigh  = any15 ? h15a : use15b ? h15b : high
+        brkLow   = any15 ? l15a : use15b ? l15b : low
+        brkOpen  = any15 ? o15a : use15b ? o15b : open
+        // Rejection-check (2e 15m-candle) hoort bij een 30m-signaal; bij een
+        // 15m-signaal is die 2e 15m-candle de flip-candle, dus geen check.
+        brkBody2 = (any15 or use15b) ? float(na) : body2
+
+        if bullishBreakNow or bearishBreakNow
+            sig15   := any15 or use15b
+            sigHalf := any15 ? 1 : use15b ? 2 : 0
+
+        // Andere variant: gekozen 15m (1e of 2e 15m-candle) -> de hele
+        // 30m-candle (met rejection-check); gekozen 30m -> de 2e 15m-candle.
+        // 1.25.0: ook bij een 15m-signaal op de 1e 15m-candle wordt de
+        // 30m-variant bij de 30m-close berekend (alleen ter info, geen apart
+        // signaal).
+        alt30    = any15 or use15b
+        altOn    = any15 or has15b
+        altClose = alt30 ? close : c15b
+        altHigh  = alt30 ? high : h15b
+        altLow   = alt30 ? low : l15b
+        altBody2 = alt30 ? body2 : float(na)
+        if bullishBreakNow or bearishBreakNow
+            altValid := false
+        // 1.28.1: de andere variant bestaat alleen als zijn eigen close ook door
+        // het level gaat. Na een vroeg 15m-signaal kan de 30m-candle weer terug
+        // boven Support / onder Resistance sluiten: dan is er geen 30m-breakout
+        // en geen 30m-kolom (XAUUSD 30-11-2026 06:45: 15m-close 3650.09 onder
+        // 3651.67, 30m-close 3662.84 erboven; gaf entry 3662.84 met R 0.68).
+        altBreakL = altClose > bullishLevel
+        altBreakS = altClose < bearishLevel
+        if altOn and bullishBreakNow and altBreakL and not na(prevTargetResistance)
+            [aTp, aRangeRR, aR, aOk, aReason] = f_tradeCheck(altClose, altLow - slOffset, prevTargetResistance, 1, altBody2, bullishLevel)
+            altValid   := true
+            altEntry   := altClose
+            altSL      := altLow - slOffset
+            altTP      := aTp
+            altR       := aR
+            altRangeRR := aRangeRR
+            altOk      := aOk
+            altReason  := aReason
+        if altOn and bearishBreakNow and altBreakS and not na(prevTargetSupport)
+            [aTp, aRangeRR, aR, aOk, aReason] = f_tradeCheck(altClose, altHigh + slOffset, prevTargetSupport, -1, altBody2, bearishLevel)
+            altValid   := true
+            altEntry   := altClose
+            altSL      := altHigh + slOffset
+            altTP      := aTp
+            altR       := aR
+            altRangeRR := aRangeRR
+            altOk      := aOk
+            altReason  := aReason
+
+        if bullishBreakNow
+            lastLongBar    := bar_index
+            breakSide      := true
+            breakTime      := time
+            longBreakLevel := bullishLevel
+            longBreakTarget := prevTargetResistance
+
+        if bearishBreakNow
+            lastShortBar    := bar_index
+            breakSide        := false
+            breakTime         := time
+            shortBreakLevel  := bearishLevel
+            shortBreakTarget := prevTargetSupport
+
+        longActive  := not na(lastLongBar) and (bar_index - lastLongBar) < slSignalWindow
+        shortActive := not na(lastShortBar) and (bar_index - lastShortBar) < slSignalWindow
+        sigLastBar  = breakSide ? lastLongBar : lastShortBar
+        sigAge      := na(sigLastBar) ? na : bar_index - sigLastBar
+        blockLongNext  := not na(lastLongBar) and (bar_index + 1 - lastLongBar) < slSignalWindow
+        blockShortNext := not na(lastShortBar) and (bar_index + 1 - lastShortBar) < slSignalWindow
+
+        // --- SL-weergave (vast op de signaal-candle; trailing verwijderd in 1.25.0) ---
+        if bullishBreakNow
+            longTrailSL := brkLow - slOffset
+            slSide      := true
+        if bearishBreakNow
+            shortTrailSL := brkHigh + slOffset
+            slSide       := false
+
+        // --- Trade Mogelijkheid ---
+        if bullishBreakNow and not na(prevTargetResistance)
+            [lTp, lRangeRR, lR, lOk, lReason] = f_tradeCheck(brkClose, brkLow - slOffset, prevTargetResistance, 1, brkBody2, bullishLevel)
+            longTP         := lTp
+            longRangeRR    := lRangeRR
+            longEntry      := brkClose
+            longR          := lR
+            longBody       := math.abs(brkClose - brkOpen)
+            longTradeOk    := lOk
+            longReasonText := lReason
+
+        if bearishBreakNow and not na(prevTargetSupport)
+            [sTp, sRangeRR, sR, sOk, sReason] = f_tradeCheck(brkClose, brkHigh + slOffset, prevTargetSupport, -1, brkBody2, bearishLevel)
+            shortTP         := sTp
+            shortRangeRR    := sRangeRR
+            shortEntry      := brkClose
+            shortR          := sR
+            shortBody       := math.abs(brkClose - brkOpen)
+            shortTradeOk    := sOk
+            shortReasonText := sReason
+
+        // --- 2.1.0: breakout-statistiek (alleen tellen, verandert niets aan de signalen) ---
+        if na(stFirst)
+            stFirst := time
+        stHr = hour(time, "Europe/Amsterdam")
+        stIn = statsFromHr < statsToHr ? (stHr >= statsFromHr and stHr < statsToHr) : (stHr >= statsFromHr or stHr < statsToHr)
+        if (bullishBreakNow or bearishBreakNow) and stIn
+            bool   isL    = bullishBreakNow
+            bool   hasTgt = isL ? not na(prevTargetResistance) : not na(prevTargetSupport)
+            bool   ok     = hasTgt and (isL ? longTradeOk : shortTradeOk)
+            string rsn    = isL ? longReasonText : shortReasonText
+            int    b      = isL ? 0 : 10
+            int    k      = b + (sigHalf == 1 ? 2 : sigHalf == 2 ? 4 : 0) + (ok ? 0 : 1)
+            stN.set(k, stN.get(k) + 1)
+            if altValid
+                stN.set(b + 6, stN.get(b + 6) + 1)
+                if altOk
+                    stN.set(b + 7, stN.get(b + 7) + 1)
+                    stN.set(b + (ok ? 8 : 9), stN.get(b + (ok ? 8 : 9)) + 1)
+            if not ok
+                if not hasTgt
+                    stN.set(24, stN.get(24) + 1)
+                else
+                    if str.contains(rsn, "niet voorbij level")
+                        stN.set(20, stN.get(20) + 1)
+                    if str.contains(rsn, "Range ")
+                        stN.set(21, stN.get(21) + 1)
+                    if str.contains(rsn, "> max")
+                        stN.set(22, stN.get(22) + 1)
+                    if str.contains(rsn, "Rejection")
+                        stN.set(23, stN.get(23) + 1)
+            stStr := str.tostring(stFirst) + "," + str.tostring(time)
+            for v in stN
+                stStr := stStr + "," + str.tostring(v)
+
+    // 2.0.0: alleen wat de chart nodig heeft. Entry, SL, R, TP, Range en de
+    // andere variant rekent de chart zelf uit met definitieve 15m-candles.
+    [resistance, support, targetResistance, targetSupport,
+     rFallback, sFallback, trFallback, tsFallback,
+     rPivotTime, sPivotTime, trPivotTime, tsPivotTime,
+     rBarsBack, sBarsBack, trBarsBack, tsBarsBack,
+     barTime, longActive, shortActive,
+     longBreakLevel, shortBreakLevel, longBreakTarget, shortBreakTarget, breakTime, breakSide,
+     longTradeOk, shortTradeOk, blockLongNext, blockShortNext, sigHalf,
+     trSrc, tsSrc, sigAge, close, stStr]
+
+// ============================================================
+// 2.0.0: ALLEEN AFGESLOTEN DATA VAN DE REKENFEED
+// De chart leest de toestand van de laatst AFGESLOTEN 30m-candle van de
+// rekenfeed ([1] met lookahead_on: de standaardmanier in Pine om niet te
+// repainten). Live komt die toestand binnen bij de eerste tick nadat de
+// rekenfeed de 30m-candle heeft afgesloten (meestal enkele seconden na de
+// close), historisch op hetzelfde moment. Een chart die openstaat en een
+// chart die later geladen wordt, tonen daardoor altijd hetzelfde.
+// ============================================================
+f_calcConfirmed() =>
+    [v01, v02, v03, v04, v05, v06, v07, v08, v09, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30, v31, v32, v33, v34, v35] = f_calc30m()
+    [v01[1], v02[1], v03[1], v04[1], v05[1], v06[1], v07[1], v08[1], v09[1], v10[1], v11[1], v12[1], v13[1], v14[1], v15[1], v16[1], v17[1], v18[1], v19[1], v20[1], v21[1], v22[1], v23[1], v24[1], v25[1], v26[1], v27[1], v28[1], v29[1], v30[1], v31[1], v32[1], v33[1], v34[1], v35[1]]
+
+[calcResistance, calcSupport, calcTargetResistance, calcTargetSupport, calcRFallback, calcSFallback, calcTrFallback, calcTsFallback, calcRPivotTime, calcSPivotTime, calcTrPivotTime, calcTsPivotTime, calcRBarsBack, calcSBarsBack, calcTrBarsBack, calcTsBarsBack, calcBarTime, calcLongActive, calcShortActive, calcLongBreakLevel, calcShortBreakLevel, calcLongBreakTarget, calcShortBreakTarget, calcBreakTime, calcBreakSide, calcLongTradeOk, calcShortTradeOk, calcBlockLongNext, calcBlockShortNext, calcSigHalf, calcTrSrc, calcTsSrc, calcSigAge, calcClose, calcStats] = request.security(calcTicker, calcTF, f_calcConfirmed(), lookahead=barmerge.lookahead_on, calc_bars_count=calcBarsCount)
+
+is15Chart = timeframe.period == lowerTF
+ms15      = timeframe.in_seconds(lowerTF) * 1000
+ms30      = timeframe.in_seconds(calcTF) * 1000
+
+// ============================================================
+// 2.0.0: DEFINITIEVE 15m-CANDLES VAN DE REKENFEED
+// Alleen afgesloten 15m-candles ([1] t/m [3]) komen in de buffer. Daaruit
+// rekent de chart entry, SL, R, TP en Range van het signaal. Op de 30m-chart
+// liggen per chart-candle twee 15m-candles, daarom tot [3].
+// ============================================================
+[k1T, k1O, k1H, k1L, k1C, k2T, k2O, k2H, k2L, k2C, k3T, k3O, k3H, k3L, k3C] = request.security(calcTicker, lowerTF, [time[1], open[1], high[1], low[1], close[1], time[2], open[2], high[2], low[2], close[2], time[3], open[3], high[3], low[3], close[3]], lookahead=barmerge.lookahead_off)
+
+var array<int>   qT = array.new<int>()
+var array<float> qO = array.new<float>()
+var array<float> qH = array.new<float>()
+var array<float> qL = array.new<float>()
+var array<float> qC = array.new<float>()
+qMax = 400
+
+f_qPush(int t, float o, float h, float l, float c) =>
+    if not na(t) and not na(c) and (qT.size() == 0 or t > qT.last())
+        qT.push(t)
+        qO.push(o)
+        qH.push(h)
+        qL.push(l)
+        qC.push(c)
+        if qT.size() > qMax
+            qT.shift()
+            qO.shift()
+            qH.shift()
+            qL.shift()
+            qC.shift()
+
+f_qPush(k3T, k3O, k3H, k3L, k3C)
+f_qPush(k2T, k2O, k2H, k2L, k2C)
+f_qPush(k1T, k1O, k1H, k1L, k1C)
+
+// index van de afgesloten 15m-candle met begintijd t, of -1
+f_qFind(int t) =>
+    int idx = -1
+    if not na(t) and qT.size() > 0
+        for i = qT.size() - 1 to 0
+            ti = qT.get(i)
+            if ti == t
+                idx := i
+                break
+            if ti < t
+                break
+    idx
+
+// ============================================================
+// 2.0.0: HET SIGNAAL ALS ÉÉN RECORD
+// Alles wat er van een signaal getekend wordt, staat in één Sig. De chart
+// wist en tekent op de laatste bar alles opnieuw uit dat record.
+// half: 1 = 1e 15m-candle, 2 = 2e 15m-candle, 0 = de 30m-candle.
+// ready: de definitieve 15m-candles van de breakout zijn binnen.
+// a* = de andere variant (tabel), alleen bij een signaal bij de 30m-close.
+// ============================================================
+type Sig
+    int    dir    = 0
+    int    boTime
+    int    half   = 0
+    bool   early  = false
+    bool   ready  = false
+    float  lvl
+    float  tgt
+    float  entry
+    float  sl
+    float  tp
+    float  r
+    float  rng
+    float  body
+    bool   ok     = false
+    string why    = ""
+    bool   aValid = false
+    float  aEntry
+    float  aSL
+    float  aTP
+    float  aR
+    float  aRng
+    bool   aOk    = false
+    string aWhy   = ""
+
+f_buildSig(int dir, int boTime, int half, bool early, float lvl, float tgt) =>
+    Sig s = Sig.new(dir, boTime, half, early)
+    s.lvl := lvl
+    s.tgt := tgt
+    i1 = f_qFind(boTime)
+    i2 = f_qFind(boTime + ms15)
+    if dir != 0 and not na(tgt) and i1 >= 0 and (early or i2 >= 0)
+        s.ready := true
+        o1 = qO.get(i1)
+        h1 = qH.get(i1)
+        l1 = qL.get(i1)
+        c1 = qC.get(i1)
+        o2 = i2 >= 0 ? qO.get(i2) : na
+        h2 = i2 >= 0 ? qH.get(i2) : na
+        l2 = i2 >= 0 ? qL.get(i2) : na
+        c2 = i2 >= 0 ? qC.get(i2) : na
+        h30 = math.max(h1, h2)
+        l30 = math.min(l1, l2)
+        // breakout-candle zoals in f_calc30m; rejection-check alleen bij de
+        // 30m-candle (body van de 2e 15m-candle)
+        c     = half == 1 ? c1 : c2
+        h     = half == 1 ? h1 : half == 2 ? h2 : h30
+        l     = half == 1 ? l1 : half == 2 ? l2 : l30
+        o     = half == 2 ? o2 : o1
+        body2 = half == 0 ? c2 - o2 : float(na)
+        sl    = dir == 1 ? l - slOffset : h + slOffset
+        [tp, rng, r, ok, why] = f_tradeCheck(c, sl, tgt, dir, body2, lvl)
+        s.entry := c
+        s.sl    := sl
+        s.tp    := tp
+        s.rng   := rng
+        s.r     := r
+        s.body  := math.abs(c - o)
+        s.ok    := ok
+        s.why   := why
+        // andere variant: 15m gekozen -> de 30m-candle (met rejection-check),
+        // 30m gekozen -> de 2e 15m-candle. Close in beide gevallen die van de
+        // 2e 15m-candle; bestaat alleen als die close door het level gaat.
+        if not early and (dir == 1 ? c2 > lvl : c2 < lvl)
+            a30 = half != 0
+            ah  = a30 ? h30 : h2
+            al  = a30 ? l30 : l2
+            ab2 = a30 ? c2 - o2 : float(na)
+            asl = dir == 1 ? al - slOffset : ah + slOffset
+            [atp, arng, ar, aok, awhy] = f_tradeCheck(c2, asl, tgt, dir, ab2, lvl)
+            s.aValid := true
+            s.aEntry := c2
+            s.aSL    := asl
+            s.aTP    := atp
+            s.aR     := ar
+            s.aRng   := arng
+            s.aOk    := aok
+            s.aWhy   := awhy
+    s
+
+// Resistance / Support / Targets zoals ze getekend worden (ook voor Freeze).
+type Lv
+    float  res
+    float  sup
+    float  tr
+    float  ts
+    int    rPT
+    int    sPT
+    int    trPT
+    int    tsPT
+    bool   rFb
+    bool   sFb
+    bool   trFb
+    bool   tsFb
+    int    rBB
+    int    sBB
+    int    trBB
+    int    tsBB
+    string trSrc
+    string tsSrc
+    int    barTime
+
+// ============================================================
+// Signaal uit de 30m-toestand
+// Bij een vroeg 15m-signaal (1e 15m-candle) telt de 30m-candle van de
+// breakout als candle 1 van het venster: met venster 1 verdwijnt het bij de
+// 30m-close van de BO-candle (1.30.0/1.30.1).
+// ============================================================
+hideEarly15  = calcSigHalf == 1 and not na(calcSigAge) and calcSigAge >= slSignalWindow - 1
+calcLongSig  = calcLongActive and calcBreakSide and not hideEarly15
+calcShortSig = calcShortActive and not calcBreakSide and not hideEarly15
+calcDir      = calcLongSig ? 1 : calcShortSig ? -1 : 0
+
+// ============================================================
+// Vroeg 15m-signaal (alleen op de 15m-chart; 2.0.0: niet meer live op de
+// 30m-chart). Zodra de rekenfeed de 1e 15m-candle van een 30m-candle heeft
+// afgesloten, dezelfde controle als in f_calc30m: tegen de Resistance/Support
+// van de vorige afgesloten 30m-candle (= de pre-update waarden), met de
+// 30m-close daarvan als vorige close. Zichtbaar tijdens de 2e 15m-candle;
+// bij de 30m-close neemt de 30m-toestand het over met hetzelfde signaal.
+// ============================================================
+periodStart = time - time % ms30
+earlyBar    = signal15On and is15Chart and time == periodStart + ms15 and calcBarTime == periodStart - ms30
+iEarly      = f_qFind(periodStart)
+earlyC      = iEarly >= 0 ? qC.get(iEarly) : na
+bullLvl     = calcResistance * (1 + breakPct / 100)
+bearLvl     = calcSupport * (1 - breakPct / 100)
+// zelfde doorschuif-regel als in f_calc30m
+blockL      = calcBlockLongNext and (calcLongTradeOk or na(calcLongBreakLevel) or not (bullLvl > calcLongBreakLevel))
+blockS      = calcBlockShortNext and (calcShortTradeOk or na(calcShortBreakLevel) or not (bearLvl < calcShortBreakLevel))
+earlyLong   = earlyBar and not na(earlyC) and not na(bullLvl) and earlyC > bullLvl and calcClose <= bullLvl and not blockL
+earlyShort  = earlyBar and not na(earlyC) and not na(bearLvl) and earlyC < bearLvl and calcClose >= bearLvl and not blockS
+
+// ============================================================
+// Freeze: bij de eerste geldige trade (vanaf de laatste bar) worden het
+// signaal en de levels bewaard en blijven ze staan tot de instelling uit/aan
+// gezet wordt.
+// ============================================================
+var bool frozen = false
+var Sig  fSig   = na
+var Lv   fLv    = na
+
+var array<line>  gLines  = array.new<line>()
+var array<label> gLabels = array.new<label>()
+
+f_ln(int x1, float y1, int x2, float y2, string ext, color col, string st, int w) =>
+    ln = line.new(x1, y1, x2, y2, xloc.bar_time, ext, col, st, w)
+    gLines.push(ln)
+    ln
+
+f_lb(int x, float y, string txt, color bg, string st, color tc) =>
+    lb = label.new(x, y, txt, xloc.bar_time, yloc.price, bg, st, tc, size.small)
+    gLabels.push(lb)
+    lb
+
+// rangeSize = grootte van de range in punten (prijseenheden). De range staat voor
+// de pivot-tekst, zodat een toevoeging "= Target bij break" niet achter het getal komt.
+// 1.23.0: htfSrc ("1h"/"4h") = Target gevonden op een hoger timeframe;
+// dan staat de datum van de pivot (Nederlandse tijd) in het label in plaats van het aantal candles.
+f_nameText(string name, bool fallback, int barsBack, float rangeSize, string htfSrc = "", int pivotTime = na) =>
+    pivotTxt = htfSrc != "" ? " [" + htfSrc + " pivot " + str.format_time(pivotTime, "dd-MM-yyyy HH:mm", "Europe/Amsterdam") + "]" : fallback ? " [FALLBACK]" : " [pivot " + str.tostring(barsBack) + " candles terug]"
+    name + srcTag + (na(rangeSize) ? "" : " · Range " + str.tostring(rangeSize, format.mintick)) + pivotTxt
+
+f_tablePos(string s) =>
+    switch s
+        "Rechtsmidden" => position.middle_right
+        "Rechtsonder"  => position.bottom_right
+        "Middenboven"  => position.top_center
+        "Middenonder"  => position.bottom_center
+        "Linksboven"   => position.top_left
+        "Linksmidden"  => position.middle_left
+        "Linksonder"   => position.bottom_left
+        => position.top_right
+
+var table noTradeTable = table.new(f_tablePos(noTradePosStr), 3, 7, border_width=1, border_color=color.new(color.gray, 60))
+var table debugTable   = table.new(position.bottom_right, 1, 1, border_width=0)
+
+f_status(bool ok, string why) =>
+    ok ? "mogelijk" : "niet mogelijk" + (why != "" ? ":\n" + why : "")
+
+f_dualCell(int col, int row, string txt, color bg, bool bold = false) =>
+    table.cell(noTradeTable, col, row, txt, text_color=color.black, text_halign=col == 0 ? text.align_left : text.align_right, text_size=size.normal, bgcolor=bg, text_formatting=bold ? text.format_bold : text.format_none)
+
+f_hhmm(int t) =>
+    na(t) ? "-" : str.format_time(t, "HH:mm", "Europe/Amsterdam")
+
+// ============================================================
+// TEKENEN: op de laatste bar alles wissen en opnieuw tekenen uit de
+// toestand. Er is geen "wanneer tekenen"-logica meer: de chart toont altijd
+// de huidige toestand (of de bevroren kopie).
+// ============================================================
+if barstate.islast
+    for ln in gLines
+        line.delete(ln)
+    gLines.clear()
+    for lb in gLabels
+        label.delete(lb)
+    gLabels.clear()
+    table.clear(noTradeTable, 0, 0, 2, 6)
+    table.clear(debugTable, 0, 0)
+
+    Sig sigNow = na
+    if earlyLong or earlyShort
+        sigNow := f_buildSig(earlyLong ? 1 : -1, periodStart, 1, true, earlyLong ? bullLvl : bearLvl, earlyLong ? calcTargetResistance : calcTargetSupport)
+    else
+        sigNow := f_buildSig(calcDir, calcBreakTime, calcSigHalf, false, calcLongSig ? calcLongBreakLevel : calcShortBreakLevel, calcLongSig ? calcLongBreakTarget : calcShortBreakTarget)
+    Lv lvNow = Lv.new(calcResistance, calcSupport, calcTargetResistance, calcTargetSupport, calcRPivotTime, calcSPivotTime, calcTrPivotTime, calcTsPivotTime, calcRFallback, calcSFallback, calcTrFallback, calcTsFallback, calcRBarsBack, calcSBarsBack, calcTrBarsBack, calcTsBarsBack, calcTrSrc, calcTsSrc, calcBarTime)
+
+    if freezeOnValidTrade and not frozen and sigNow.dir != 0 and sigNow.ready and sigNow.ok
+        frozen := true
+        fSig   := sigNow
+        fLv    := lvNow
+
+    Sig sg = frozen ? fSig : sigNow
+    Lv  lv = frozen ? fLv : lvNow
+
+    // --- Resistance / Support / Target-lijnen + labels ---
+    label rNameLabel  = na
+    label sNameLabel  = na
+    label trNameLabel = na
+    label tsNameLabel = na
+    if isSupportedTF and not na(lv.res)
+        f_ln(lv.rPT, lv.res, lv.barTime, lv.res, extend.right, color.new(color.red, 0), line.style_solid, 2)
+        f_ln(lv.sPT, lv.sup, lv.barTime, lv.sup, extend.right, color.new(color.green, 0), line.style_solid, 2)
+        f_ln(lv.trPT, lv.tr, lv.barTime, lv.tr, extend.right, color.new(color.red, 40), line.style_solid, 2)
+        f_ln(lv.tsPT, lv.ts, lv.barTime, lv.ts, extend.right, color.new(color.green, 40), line.style_solid, 2)
+        // Range (1.23.1: alleen bij de Targets): van Resistance/Support tot het eigen Target.
+        rNameLabel  := f_lb(lv.barTime, lv.res, f_nameText("Resistance", lv.rFb, lv.rBB, na), color.new(color.red, 100), label.style_label_left, labelTextColor)
+        sNameLabel  := f_lb(lv.barTime, lv.sup, f_nameText("Support", lv.sFb, lv.sBB, na), color.new(color.green, 100), label.style_label_left, labelTextColor)
+        trNameLabel := f_lb(lv.barTime, lv.tr, f_nameText("Target Resistance", lv.trFb, lv.trBB, lv.tr - lv.res, lv.trSrc, lv.trPT), color.new(color.red, 100), label.style_label_left, labelTextColor)
+        tsNameLabel := f_lb(lv.barTime, lv.ts, f_nameText("Target Support", lv.tsFb, lv.tsBB, lv.sup - lv.ts, lv.tsSrc, lv.tsPT), color.new(color.green, 100), label.style_label_left, labelTextColor)
+
+    showSig = isSupportedTF and sg.dir != 0 and sg.ready
+    isLong  = sg.dir == 1
+    tag15   = sg.half != 0 ? " (15m)" : " (30m)"
+    // begin van de signaal-lijnen en plaats van de BO-marker = de candle
+    // waarvan de CLOSE de breakout bepaalt. Bij een 30m-signaal op de 15m-chart
+    // is dat de 2e 15m-candle; bij een 15m-signaal de 1e 15m-candle; op de
+    // 30m-chart de 30m-candle.
+    lineStart = (sg.half != 1 and is15Chart) ? sg.boTime + ms15 : sg.boTime
+    labelTime = sg.boTime + lineLen * ms30
+
+    // --- "Trade niet mogelijk"-blok en tabel 15m/30m ---
+    string noTradeMsg = ""
+    bool   dualShow   = false
+    if showSig
+        if not sg.ok and sg.why != ""
+            noTradeMsg := (isLong ? "Long" : "Short") + " trade niet mogelijk" + tag15 + srcTag + "\n" + sg.why
+        dualShow := not sg.early and sg.aValid
+        // 1.24.0: 15m en 30m allebei niet mogelijk -> geen tabel, alleen het
+        // korte blok. Beide redenen staan erin, eerst 15m, dan 30m.
+        if dualShow and not sg.ok and not sg.aOk
+            dualShow := false
+            is15p = sg.half != 0
+            why15 = is15p ? sg.why : sg.aWhy
+            why30 = is15p ? sg.aWhy : sg.why
+            noTradeMsg := (isLong ? "Long" : "Short") + " trade niet mogelijk (15m en 30m)" + srcTag + "\n15m: " + why15 + "\n30m: " + why30
+
+    if showTradeTable and dualShow
+        // kolom 1 = 15m, kolom 2 = 30m; de getekende variant krijgt "◀ lijnen"
+        bgHead = color.rgb(217, 217, 217)
+        bgCell = color.rgb(255, 255, 255)
+        bgDraw = color.rgb(214, 226, 247)
+        is15p  = sg.half != 0
+        f_dualCell(0, 0, (isLong ? "Long" : "Short") + srcTag, bgHead, true)
+        for col = 1 to 2
+            is15col = col == 1
+            prim    = is15col == is15p
+            bg      = prim ? bgDraw : bgCell
+            ok      = prim ? sg.ok : sg.aOk
+            f_dualCell(col, 0, (is15col ? "15m" : "30m") + (prim ? " ◀ lijnen" : ""), prim ? bgDraw : bgHead, true)
+            f_dualCell(col, 1, str.tostring(prim ? sg.entry : sg.aEntry, format.mintick), bg)
+            f_dualCell(col, 2, str.tostring(prim ? sg.sl : sg.aSL, format.mintick), bg)
+            f_dualCell(col, 3, str.tostring(prim ? sg.r : sg.aR, format.mintick), bg)
+            f_dualCell(col, 4, str.tostring(prim ? sg.tp : sg.aTP, format.mintick), bg)
+            f_dualCell(col, 5, f_fmtRR(prim ? sg.rng : sg.aRng) + "R", bg)
+            f_dualCell(col, 6, f_status(ok, prim ? sg.why : sg.aWhy), ok ? color.rgb(198, 224, 180) : color.new(noTradeColor, 0))
+        f_dualCell(0, 1, "Entry", bgHead)
+        f_dualCell(0, 2, "SL", bgHead)
+        f_dualCell(0, 3, "R", bgHead)
+        f_dualCell(0, 4, "TP (" + str.tostring(tpRR, "#.##") + "R)", bgHead)
+        f_dualCell(0, 5, "Range", bgHead)
+        f_dualCell(0, 6, "Status", bgHead)
+    else if showTradeTable and noTradeMsg != ""
+        table.cell(noTradeTable, 0, 0, noTradeMsg, text_color=color.black, text_halign=text.align_left, text_size=size.normal, bgcolor=noTradeColor)
+
+    if showSig and showSL
+        sideCol = isLong ? longColor : shortColor
+
+        // --- Break-lijn + target-lijn bij de break ---
+        label breakLabel = f_lb(labelTime, sg.lvl, (isLong ? "Resistance" : "Support") + " doorbroken" + tag15 + srcTag + ": " + str.tostring(sg.lvl, format.mintick), color.new(color.black, 100), label.style_label_left, labelTextColor)
+        f_ln(lineStart, sg.lvl, labelTime, sg.lvl, extend.left, color.black, line.style_dashed, 1)
+        if not na(sg.tgt)
+            f_ln(lineStart, sg.tgt, labelTime, sg.tgt, extend.left, isLong ? color.red : color.green, line.style_dotted, 1)
+            // Valt het Target-bij-break precies op een lijn die al een label
+            // heeft (huidig Target of verschoven Resistance/Support), dan krijgt
+            // dat label "= Target bij break" in plaats van een tweede label.
+            // Anders: de hoogste van Target-bij-break en Resistance/Support
+            // krijgt zijn tekst BOVEN de lijn, de laagste ONDER de lijn.
+            curTgt   = isLong ? lv.tr : lv.ts
+            curSR    = isLong ? lv.res : lv.sup
+            tgtLbl   = isLong ? trNameLabel : tsNameLabel
+            srLbl    = isLong ? rNameLabel : sNameLabel
+            halfTick = tickSize / 2
+            label mergeLbl = not na(curTgt) and math.abs(sg.tgt - curTgt) < halfTick ? tgtLbl : not na(curSR) and math.abs(sg.tgt - curSR) < halfTick ? srLbl : na
+            if not na(mergeLbl)
+                txt = label.get_text(mergeLbl)
+                if not str.contains(txt, "bij break")
+                    label.set_text(mergeLbl, txt + " = Target bij break")
+            else
+                label tgtBreakLbl = f_lb(labelTime, sg.tgt, "Target " + (isLong ? "Resistance" : "Support") + " bij break" + srcTag + ": " + str.tostring(sg.tgt, format.mintick), color.new(color.black, 100), label.style_label_left, labelTextColor)
+                if not na(srLbl) and not na(curSR)
+                    tgtAbove = sg.tgt > curSR
+                    label.set_style(tgtBreakLbl, tgtAbove ? label.style_label_lower_left : label.style_label_upper_left)
+                    label.set_style(srLbl, tgtAbove ? label.style_label_upper_left : label.style_label_lower_left)
+
+        // --- SL-lijn (niet als de trade niet mogelijk is) ---
+        label slLabel = na
+        if noTradeMsg == ""
+            f_ln(lineStart, sg.sl, labelTime, sg.sl, extend.none, sideCol, line.style_dashed, 2)
+            slLabel := f_lb(labelTime, sg.sl, (isLong ? "Long SL" : "Short SL") + tag15 + srcTag + ": " + str.tostring(sg.sl, format.mintick) + f_slDistText(sg.r), color.new(sideCol, 80), label.style_label_left, sideCol)
+
+        // --- BO-marker bij de breakout-candle (ook als de trade niet mogelijk is) ---
+        f_lb(lineStart, sg.sl, "BO" + tag15 + f_slUsdText(sg.r), color.new(sideCol, 0), isLong ? label.style_label_up : label.style_label_down, color.white)
+
+        // --- TP-lijn ---
+        label tpLabel = na
+        if sg.ok
+            tpText = "TP" + tag15 + srcTag + " (" + str.tostring(tpRR, "#.##") + " R/R): " + str.tostring(sg.tp, format.mintick) + " · Entry " + str.tostring(sg.entry, format.mintick) + " · R " + str.tostring(sg.r, format.mintick) + " · Range " + f_fmtRR(sg.rng) + "R" + (showLots ? f_lotText(sg.r) : "")
+            f_ln(lineStart, sg.tp, labelTime, sg.tp, extend.none, tpColor, line.style_dashed, 2)
+            tpLabel := f_lb(labelTime, sg.tp, tpText, color.new(tpColor, 80), label.style_label_left, tpColor)
+
+        // --- 1.18.1: SL/TP van de ANDERE variant (dun gestippeld) ---
+        if showAltLines and dualShow and sg.aOk
+            is15p    = sg.half != 0
+            altTag   = is15p ? " (30m)" : " (15m)"
+            altStart = (not is15p and is15Chart) ? sg.boTime + ms15 : sg.boTime
+            aSlCol   = color.new(sideCol, 35)
+            aTpCol   = color.new(tpColor, 35)
+            f_ln(altStart, sg.aSL, labelTime, sg.aSL, extend.none, aSlCol, line.style_dotted, 1)
+            altSlLabel = f_lb(labelTime, sg.aSL, (isLong ? "Long SL" : "Short SL") + altTag + srcTag + ": " + str.tostring(sg.aSL, format.mintick) + f_slDistText(sg.aR), color.new(color.black, 100), label.style_label_left, aSlCol)
+            f_ln(altStart, sg.aTP, labelTime, sg.aTP, extend.none, aTpCol, line.style_dotted, 1)
+            altTpLabel = f_lb(labelTime, sg.aTP, "TP" + altTag + srcTag + ": " + str.tostring(sg.aTP, format.mintick) + " · R " + str.tostring(sg.aR, format.mintick), color.new(color.black, 100), label.style_label_left, aTpCol)
+            if not na(slLabel)
+                label.set_style(altSlLabel, sg.aSL > sg.sl ? label.style_label_lower_left : label.style_label_upper_left)
+            if not na(tpLabel)
+                label.set_style(altTpLabel, sg.aTP > sg.tp ? label.style_label_lower_left : label.style_label_upper_left)
+
+        // --- Flip-hulplijnen: vanaf de flip-candle (de candle na de breakout-candle) ---
+        if showFlipLines and sg.ok
+            d      = sg.dir
+            // Flip: 0,12 x de body van de breakout-candle terug vanaf de entry
+            // (Gann box: close = 0, open = 1). Te ver: 0,6 x R voorbij de entry.
+            flipPx = sg.entry - d * flipMinRR * sg.body
+            maxPx  = sg.entry + d * flipMaxRR * sg.r
+            startT = sg.boTime + (sg.half == 1 ? ms15 : ms30)
+            f_ln(startT, flipPx, labelTime, flipPx, extend.none, flipColor, line.style_dotted, 1)
+            flipAbove = flipPx > sg.lvl
+            f_lb(labelTime, flipPx, "Flip " + str.tostring(flipMinRR, "#.##") + " body" + srcTag + ": " + str.tostring(flipPx, format.mintick), color.new(flipColor, 100), flipAbove ? label.style_label_lower_left : label.style_label_upper_left, flipColor)
+            label.set_style(breakLabel, flipAbove ? label.style_label_upper_left : label.style_label_lower_left)
+            f_ln(startT, maxPx, labelTime, maxPx, extend.none, flipColor, line.style_dotted, 1)
+            f_lb(labelTime, maxPx, "Te ver zonder flip " + str.tostring(flipMaxRR, "#.##") + "R" + srcTag + ": " + str.tostring(maxPx, format.mintick), color.new(flipColor, 100), label.style_label_left, flipColor)
+
+    // --- 2.0.0: statusregel (debug) ---
+    if showDebug
+        sigTxt = sg.dir == 0 ? "geen signaal" : (isLong ? "Long" : "Short") + " BO " + f_hhmm(sg.boTime + (sg.half == 2 ? ms15 : 0)) + (sg.early ? " (vroeg 15m)" : tag15) + " · " + (sg.ready ? "definitief" : "wacht op 15m-candles")
+        dbgTxt = "Rekenfeed" + srcTag + ": 30m-candle " + f_hhmm(lv.barTime) + " afgesloten · " + sigTxt + (frozen ? " · bevroren" : "") + " · v" + scriptVersion
+        table.cell(debugTable, 0, 0, dbgTxt, text_color=color.black, text_size=size.small, bgcolor=color.new(color.gray, 80))
+
+// ============================================================
+// Waarschuwing bij het verkeerde instrument (1.20.0). Er is een apart script
+// voor XAUUSD (trade_lines.pine) en voor de Nasdaq (trade_lines_nasdaq.pine);
+// ze verschillen alleen in de standaardwaarden.
+// ============================================================
+assetOk = str.contains(str.upper(syminfo.ticker), "NAS100") or str.contains(str.upper(syminfo.ticker), "US100")
+var table assetWarn = table.new(position.bottom_center, 1, 1, border_width=0)
+if barstate.islast
+    table.clear(assetWarn, 0, 0)
+    if not assetOk
+        table.cell(assetWarn, 0, 0, "Let op: dit script is voor Nasdaq, dit is " + syminfo.ticker + ". Gebruik het andere script of controleer alle instellingen.", text_color=color.black, text_size=size.normal, bgcolor=color.rgb(252, 228, 214))
+
+// ============================================================
+// 2.1.0: BREAKOUT-STATISTIEK
+// De tellers komen uit f_calc30m (zelfde regels en instellingen als de
+// signalen), als tekst "start,laatste breakout,n0,...,n24".
+// ============================================================
+stParts = str.split(na(calcStats) ? "" : calcStats, ",")
+stOk    = stParts.size() == 27
+f_st(int i) => stOk ? int(str.tonumber(stParts.get(i + 2))) : 0
+stFrom  = stOk ? int(str.tonumber(stParts.get(0))) : int(na)
+
+var table statsTable = table.new(f_tablePos(statsPosStr), 5, 20, bgcolor=color.white, frame_width=1, frame_color=color.new(color.gray, 40), border_width=1, border_color=color.new(color.gray, 85))
+statsTxt = statsSizeStr == "Groot" ? size.large : statsSizeStr == "Normaal" ? size.normal : size.small
+
+f_stCell(int col, int row, string txt, color bg, bool left = false, string tip = "", bool dim = false) =>
+    table.cell(statsTable, col, row, txt, text_color=dim ? color.new(color.black, 45) : color.black, text_size=statsTxt, bgcolor=bg, text_halign=left ? text.align_left : text.align_right, tooltip=tip)
+
+f_stPct(int ok, int all) =>
+    all > 0 ? str.tostring(math.round(100.0 * ok / all)) + "%" : "-"
+
+f_stRow(int row, string name, int ok, int no, color bg) =>
+    f_stCell(0, row, name, bg, true)
+    f_stCell(1, row, str.tostring(ok), bg)
+    f_stCell(2, row, str.tostring(no), bg)
+    f_stCell(3, row, str.tostring(ok + no), bg)
+    f_stCell(4, row, f_stPct(ok, ok + no), bg)
+
+f_stTitle(int row, string txt, color bg, string tip = "", bool dim = false) =>
+    f_stCell(0, row, txt, bg, true, tip, dim)
+    table.merge_cells(statsTable, 0, row, 4, row)
+
+f_hh(int h) => (h < 10 ? "0" : "") + str.tostring(h) + ":00"
+
+if barstate.islast
+    table.clear(statsTable, 0, 0, 4, 19)
+    if showStats
+        cHdr   = color.new(color.gray, 80)
+        cTot   = color.new(color.gray, 65)
+        cLong  = color.new(longColor, 90)
+        cLongT = color.new(longColor, 75)
+        cShort = color.new(shortColor, 90)
+        cShrtT = color.new(shortColor, 75)
+        cNote  = color.white
+        // Breakout om :00/:30: modus 15m = 2e 15m-candle, modus 30m = de 30m-candle.
+        bkName  = bkMode == "15m" ? "2e 15m" : "30m"
+        altName = bkMode == "15m" ? "30m" : "15m"
+        lOk = f_st(0) + f_st(2) + f_st(4)
+        lNo = f_st(1) + f_st(3) + f_st(5)
+        sOk = f_st(10) + f_st(12) + f_st(14)
+        sNo = f_st(11) + f_st(13) + f_st(15)
+        period = na(stFrom) ? "-" : str.format_time(stFrom, "dd-MM-yy", "Europe/Amsterdam") + " t/m " + str.format_time(calcBarTime, "dd-MM-yy", "Europe/Amsterdam")
+        uren   = statsFromHr == 0 and statsToHr == 24 ? "hele dag" : f_hh(statsFromHr) + "-" + f_hh(statsToHr) + " NL"
+        f_stTitle(0, "Breakouts  " + period, cHdr, "Alle breakouts over de berekende 30m-candles van de rekenfeed" + srcTag + ", met de huidige instellingen.")
+        f_stTitle(1, uren + srcTag, cHdr, "Alleen breakouts op 30m-candles die in dit tijdvak beginnen (instelling in groep Statistiek).", true)
+        f_stCell(0, 2, "", cHdr, true)
+        f_stCell(1, 2, "Mogelijk", cHdr)
+        f_stCell(2, 2, "Niet", cHdr)
+        f_stCell(3, 2, "Totaal", cHdr)
+        f_stCell(4, 2, "%", cHdr, false, "Percentage mogelijk")
+        f_stRow(3, "Long  1e 15m", f_st(2), f_st(3), cLong)
+        f_stRow(4, "Long  " + bkName, f_st(4) + f_st(0), f_st(5) + f_st(1), cLong)
+        f_stRow(5, "Long", lOk, lNo, cLongT)
+        f_stRow(6, "Short  1e 15m", f_st(12), f_st(13), cShort)
+        f_stRow(7, "Short  " + bkName, f_st(14) + f_st(10), f_st(15) + f_st(11), cShort)
+        f_stRow(8, "Short", sOk, sNo, cShrtT)
+        f_stRow(9, "Totaal", lOk + sOk, lNo + sNo, cTot)
+        // Andere variant
+        f_stCell(0, 10, "Andere variant " + altName, cHdr, true, "Hoe vaak bij dezelfde breakout ook de " + altName + "-candle door het level sloot ('Bestaat') en hoe vaak die " + altName + "-trade mogelijk was. 'Alleen " + altName + "': het signaal zelf was niet mogelijk, de " + altName + "-variant wel.")
+        f_stCell(1, 10, "Mogelijk", cHdr)
+        f_stCell(2, 10, "Bestaat", cHdr)
+        f_stCell(3, 10, "Alleen " + altName, cHdr)
+        f_stCell(4, 10, "%", cHdr)
+        f_stCell(0, 11, "Long", cLong, true)
+        f_stCell(1, 11, str.tostring(f_st(7)), cLong)
+        f_stCell(2, 11, str.tostring(f_st(6)), cLong)
+        f_stCell(3, 11, str.tostring(f_st(9)), cLong)
+        f_stCell(4, 11, f_stPct(f_st(7), f_st(6)), cLong)
+        f_stCell(0, 12, "Short", cShort, true)
+        f_stCell(1, 12, str.tostring(f_st(17)), cShort)
+        f_stCell(2, 12, str.tostring(f_st(16)), cShort)
+        f_stCell(3, 12, str.tostring(f_st(19)), cShort)
+        f_stCell(4, 12, f_stPct(f_st(17), f_st(16)), cShort)
+        // Redenen
+        f_stTitle(13, "Niet mogelijk door", cHdr, "Een trade kan meer redenen tegelijk hebben, dus de som kan groter zijn dan 'Niet'.")
+        int rr = 14
+        array<string> rNames = array.from("te weinig Range", "R boven max", "rejection", "close niet voorbij level", "geen Target")
+        array<int>    rIdx   = array.from(21, 22, 23, 20, 24)
+        for k = 0 to 4
+            n = f_st(rIdx.get(k))
+            if n > 0
+                f_stCell(0, rr, rNames.get(k), cNote, true)
+                f_stCell(1, rr, str.tostring(n), cNote)
+                f_stCell(4, rr, f_stPct(n, lNo + sNo), cNote, false, "Deel van alle 'Niet'")
+                rr += 1
+        if rr == 14
+            f_stTitle(14, "-", cNote, "", true)

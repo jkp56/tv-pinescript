@@ -3,6 +3,30 @@
 Alle noemenswaardige wijzigingen aan `trade_lines.pine` worden hier bijgehouden.
 Versienummering volgt [Semantic Versioning](https://semver.org/lang/nl/) (MAJOR.MINOR.PATCH).
 
+## 2.1.0 — 2026-12-17 (v2-bestanden)
+
+### Nieuw
+- **Breakout-statistiek** (groep *Statistiek*, *Toon breakout-statistiek*, standaard uit): een tabel met het aantal breakouts over de berekende periode (ca. 5000 30m-candles van de rekenfeed). De tabel splitst naar Long en Short, naar breakout-candle (1e 15m, of 2e 15m/30m) en naar mogelijk of niet mogelijk, met percentages. Daaronder staat hoe vaak de andere variant (30m of 15m) bestond en mogelijk was, en de redenen voor "niet mogelijk". De telling gebruikt dezelfde regels en instellingen als de signalen op de chart.
+- **Tijdvak**: alleen breakouts op 30m-candles die beginnen tussen *vanaf uur* en *tot uur* (Nederlandse tijd) worden geteld, standaard 06:00–22:00. Is *vanaf* groter dan *tot*, dan loopt het tijdvak over middernacht. Het filter verandert alleen het tellen, niet de signalen.
+- Positie (standaard linksonder) en tekstgrootte (Klein/Normaal/Groot) zijn instelbaar.
+
+## 2.0.0 — 2026-12-16 (nieuwe bestanden, test naast 1.31.0)
+
+Nieuwe bestanden `trade_lines_v2.pine` en `trade_lines_nasdaq_v2.pine` (titel "… v2"). Ze kunnen naast 1.31.0 op dezelfde chart staan om te vergelijken. De berekening van Resistance, Support, Targets, signalen, venster en doorschuiven is ongewijzigd; het moment van beslissen en het tekenen zijn opnieuw opgezet.
+
+### Gedrag
+- **Beslissen alleen op afgesloten candles van de rekenfeed.** De chart leest de toestand van de laatst afgesloten 30m-candle van de rekenfeed. Een signaal verschijnt bij de eerste tick nadat de rekenfeed de candle heeft afgesloten, meestal enkele seconden na de close, in plaats van op de laatste tick ervoor. Live en historisch is dat hetzelfde moment, dus een chart die openstaat toont hetzelfde als een chart die later geladen wordt.
+- **Entry, SL, R, TP, Range en de andere variant komen altijd uit definitieve 15m-candles van de rekenfeed**, uit een buffer van afgesloten 15m-candles. De nacontrole uit 1.31.0 is daardoor niet meer nodig en vervalt.
+- **Vroeg 15m-signaal alleen nog op de 15m-chart**, zodra de rekenfeed de 1e 15m-candle heeft afgesloten. Op de 30m-chart verschijnt het niet meer live tijdens de 30m-candle; met venster 1 zie je een vroeg 15m-signaal op de 30m-chart dus niet.
+- **Tekenen uit één toestand.** Op de laatste bar worden alle lijnen, labels, de tabel en het blok gewist en opnieuw getekend uit één signaal-record. De oude logica voor wanneer er getekend moest worden (nieuwe 30m-data, vroeg signaal, nacontrole, laatst getekende candle) is weg.
+- **Freeze** bewaart een kopie van dat record en van de levels bij de eerste geldige trade.
+
+### Nieuw
+- **Statusregel** (*Toon statusregel*, groep Info, standaard uit): rechtsonder de laatst afgesloten 30m-candle van de rekenfeed, het getoonde signaal en of de definitieve 15m-candles binnen zijn. Handig om twee charts te vergelijken.
+
+### Intern
+- In de 30m-berekening is de close van de 2e 15m-candle nu de 30m-close zelf in plaats van de geneste 15m-data, die live een tick achter kan lopen.
+
 ## 1.31.0 — 2026-12-16
 
 ### Correcties

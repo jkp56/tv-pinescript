@@ -56,6 +56,23 @@ De Support/Resistance- en Target-niveaus worden **altijd op de 30-minuten candle
 - **Signaalvenster en doorschuiven** (`slSignalWindow`): na een mogelijke trade telt binnen het venster geen nieuw signaal in dezelfde richting. Was het signaal "Trade niet mogelijk", dan telt een breakout van een verder liggend niveau wel direct (doorschuiven naar de volgende range, sinds v1.15.0).
 - Staat **"Lijnen bevriezen zodra een geldige trade ontstaat"** (`freezeOnValidTrade`) aan, dan bevriest het script alles zodra er een geldige Long- of Short-trade ontstaat (zie §6 "Freeze") — pas daarna, op dat exacte moment, niet met terugwerkende kracht.
 
+### Versie 2 (test, `trade_lines_v2.pine` / `trade_lines_nasdaq_v2.pine`)
+
+Versie 2 rekent hetzelfde, maar beslist alleen op **afgesloten** candles van de rekenfeed:
+- Een signaal verschijnt bij de eerste tick nadat de rekenfeed de candle heeft afgesloten (enkele seconden na de close). Een chart die openstaat en een chart die je later opent, tonen daardoor altijd hetzelfde.
+- Het vroege 15m-signaal verschijnt alleen op de 15m-chart, na het sluiten van de 1e 15m-candle. Op de 30m-chart niet meer live.
+- Alles wordt op de laatste bar opnieuw getekend uit één toestand; er blijft dus nooit een oud of half bijgewerkt signaal staan.
+- Met *Toon statusregel* (groep Info) zie je rechtsonder welke 30m-candle van de rekenfeed als laatste is afgesloten, welk signaal er getoond wordt en of de definitieve 15m-candles binnen zijn.
+
+Zet versie 2 naast versie 1 op dezelfde chart om ze een paar dagen te vergelijken.
+
+**Breakout-statistiek (v2.1.0).** Zet *Toon breakout-statistiek* (groep Statistiek) aan. Linksonder verschijnt dan een tabel met alle breakouts van de berekende periode, met dezelfde regels en instellingen als de signalen:
+- per richting en per breakout-candle (1e 15m, of 2e 15m/30m): hoeveel trades mogelijk waren, hoeveel niet, het totaal en het percentage mogelijk;
+- *Andere variant*: hoe vaak ook de 30m-candle (of de 15m-candle) door het level sloot, hoe vaak die trade mogelijk was, en hoe vaak alleen die variant mogelijk was;
+- *Niet mogelijk door*: hoe vaak elke reden voorkwam. Een trade kan meer redenen tegelijk hebben.
+
+Er worden alleen breakouts geteld op 30m-candles die tussen *vanaf uur* en *tot uur* beginnen (Nederlandse tijd, standaard 06:00–22:00). Een signaal buiten dat tijdvak kan een later signaal nog wel blokkeren of laten doorschuiven. Positie en tekstgrootte stel je in dezelfde groep in. Beweeg over een kop voor uitleg.
+
 ## 5. Alerts
 
 Het script geeft sinds v1.28.0 **geen alerts** meer (de `alert()`-aanroepen zijn verwijderd). Een bestaande TradingView-alert op deze indicator met de conditie *Any alert() function call* gaat dus niet meer af; verwijder die.

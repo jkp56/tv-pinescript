@@ -66,7 +66,7 @@ Versie 2 rekent hetzelfde, maar beslist alleen op **afgesloten** candles van de 
 
 Zet versie 2 naast versie 1 op dezelfde chart om ze een paar dagen te vergelijken.
 
-**Breakout-statistiek (v2.1.0).** Zet *Toon breakout-statistiek* (groep Statistiek) aan. Linksonder verschijnt dan een tabel met alle breakouts van de berekende periode, met dezelfde regels en instellingen als de signalen:
+**Breakout-statistiek (v2.1.0).** Zet *Toon breakout-statistiek* (groep Statistiek) aan. Linksboven (sinds v2.4.1; daarvoor linksonder) verschijnt dan een tabel met alle breakouts van de berekende periode, met dezelfde regels en instellingen als de signalen:
 - per richting en per breakout-candle (1e 15m, of 2e 15m/30m): hoeveel trades mogelijk waren, hoeveel niet, het totaal en het percentage mogelijk;
 - *Andere variant*: hoe vaak ook de 30m-candle (of de 15m-candle) door het level sloot, hoe vaak die trade mogelijk was, en hoe vaak alleen die variant mogelijk was;
 - *Niet mogelijk door*: hoe vaak elke reden voorkwam. Een trade kan meer redenen tegelijk hebben.
@@ -81,7 +81,7 @@ De telling begint om 00:00 Nederlandse tijd, *Statistiek: periode (dagen terug)*
 - **Zonder actief signaal:** de laatste breakout (mogelijk of niet), de koers, Target R, Resistance, Support en Target S met hun afstand tot de koers, en de range S - R.
 - **Nieuwe regels** in de groep Trade Mogelijkheid, standaard aan: *juiste kleur* (Long bullish, Short bearish; een doji telt als fout) en *minimale body* (standaard 50% van high - low). Ze gelden voor de candle waarvan de close de breakout bepaalt: de 15m-candle bij een 15m-signaal, de hele 30m-candle bij een 30m-signaal. Staan ze aan, dan maken ze de trade niet mogelijk, net als Range en max R. Ze tellen dan ook mee in de statistiek, bij de redenen "kleur" en "body te klein".
 - **Labelstijl Compact** (standaard): gevulde labels met alleen naam en prijs, zoals "Resistance 3685.57" en "Target R 3690.93 (1h)". (FB) betekent fallback. De labels van de levels staan rechts van de laatste candle (instelbaar, standaard 6 candles). Pivot, Range, feed, pips, $ en lotgrootte zie je als je met de muis over een label gaat, en in het checklist-blok. *Uitgebreid* geeft de labels van v2.3.0.
-- De statistiek staat standaard ook linksonder. Zet je hem aan terwijl het checklist-blok aan staat, kies dan voor een van beide een andere positie.
+- TradingView toont per schermpositie maar één tabel. Kies voor het checklist-blok, de statistiek (standaard linksboven), de statusregel (rechtsonder) en de afwijkende instellingen (midden boven) dus elk een eigen positie. Een tabel die uit staat, telt niet mee (sinds v2.4.1).
 
 ## 5. Alerts
 

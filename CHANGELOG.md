@@ -3,6 +3,12 @@
 Alle noemenswaardige wijzigingen aan `trade_lines.pine` worden hier bijgehouden.
 Versienummering volgt [Semantic Versioning](https://semver.org/lang/nl/) (MAJOR.MINOR.PATCH).
 
+## 2.4.1 — 2026-12-17 (v2-bestanden)
+
+### Correcties
+- **Checklist-blok was niet zichtbaar.** TradingView toont per schermpositie alleen de laatst aangemaakte tabel, ook als die leeg is. De statistiek-tabel (standaard ook linksonder) werd altijd aangemaakt, ook als de statistiek uit stond, en verborg zo het checklist-blok. Elke tabel (checklist, statistiek, afwijkende instellingen, statusregel, waarschuwing instrument) wordt nu alleen aangemaakt als de functie aan staat.
+- **Statistiek standaard linksboven** in plaats van linksonder, zodat ze niet op dezelfde plek staat als het checklist-blok. Staan twee tabellen die aan staan op dezelfde positie, dan zie je er nog steeds maar één.
+
 ## 2.4.0 — 2026-12-17 (v2-bestanden)
 
 ### Nieuw

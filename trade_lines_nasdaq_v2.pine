@@ -1,5 +1,5 @@
 //@version=6
-// Versie: 2.4.0 - zie CHANGELOG.md voor de wijzigingsgeschiedenis.
+// Versie: 2.4.1 - zie CHANGELOG.md voor de wijzigingsgeschiedenis.
 //
 // Alle berekeningen (Support/Resistance, Targets, signalen, SL, TP en de
 // Range-check) draaien via request.security() altijd op het 30m-timeframe van
@@ -21,7 +21,7 @@ indicator("Trade Lijnen Nasdaq v2 (SL/S/R)", overlay=true, max_lines_count=30, m
 // ============================================================
 // VERSIE-INFO
 // ============================================================
-scriptVersion = input.string("2.4.0", "Versie", options=["2.4.0"], group="Info")
+scriptVersion = input.string("2.4.1", "Versie", options=["2.4.1"], group="Info")
 showDebug     = input.bool(false, "Toon statusregel (welke candle, welk signaal, definitief of niet)", group="Info", tooltip="Een regel rechtsonder: de laatst afgesloten 30m-candle van de rekenfeed, het getoonde signaal en of de definitieve 15m-candles binnen zijn. Handig om twee charts te vergelijken.")
 showSettings  = input.bool(false, "Toon afwijkende instellingen", group="Info", tooltip="Tabel bovenaan in het midden met alleen de instellingen die afwijken van de standaardwaarden van dit script, plus de chart, de tickgrootte van de chart en de rekenfeed. Kleuren, posities en andere weergave-instellingen staan er niet in. De instelling Calculated bars (tab Berekening) kan een script niet uitlezen.")
 
@@ -384,7 +384,7 @@ f_autoTargetSupport(maxScan, supportLevel, minDistance, excludeReversal) =>
 showStats    = input.bool(false, "Toon breakout-statistiek", group="Statistiek", tooltip="Tabel met het aantal breakouts over de berekende periode (ca. 5000 30m-candles van de rekenfeed), per richting en per breakout-candle, mogelijk / niet mogelijk. Telt met precies dezelfde regels en de huidige instellingen als de signalen op de chart.")
 statsFromHr  = input.int(6, "Statistiek: vanaf uur (NL-tijd)", minval=0, maxval=23, group="Statistiek", tooltip="Alleen breakouts op 30m-candles die in dit tijdvak beginnen (Europe/Amsterdam) worden geteld; 'vanaf' groter dan 'tot' loopt over middernacht. 0 tot 24 = de hele dag. 6 tot 22 = candles van 06:00 t/m 21:30; een breakout die om 22:00 sluit telt dus nog mee. De signalen zelf veranderen niet: een signaal buiten dit tijdvak kan nog steeds een later signaal blokkeren of laten doorschuiven.")
 statsToHr    = input.int(22, "Statistiek: tot uur (NL-tijd)", minval=1, maxval=24, group="Statistiek")
-statsPosStr  = input.string("Linksonder", "Positie statistiek", options=["Rechtsboven", "Rechtsmidden", "Rechtsonder", "Middenboven", "Middenonder", "Linksboven", "Linksmidden", "Linksonder"], group="Statistiek")
+statsPosStr  = input.string("Linksboven", "Positie statistiek", options=["Rechtsboven", "Rechtsmidden", "Rechtsonder", "Middenboven", "Middenonder", "Linksboven", "Linksmidden", "Linksonder"], group="Statistiek")
 statsSizeStr = input.string("Klein", "Tekstgrootte statistiek", options=["Klein", "Normaal", "Groot"], group="Statistiek")
 statsDays    = input.int(140, "Statistiek: periode (dagen terug)", minval=1, maxval=300, group="Statistiek", tooltip="De telling begint om 00:00 (NL-tijd) op de dag zoveel dagen geleden, op elke chart, elk timeframe en elke feed gelijk. Zo zijn de cijfers van twee charts exact te vergelijken. De berekening heeft vooraf ca. 10 dagen nodig om Support/Resistance op te bouwen; is er minder data dan gevraagd, dan toont de tabel de echte begindatum met een waarschuwing.")
 // Begin van de statistiek: 00:00 NL-tijd, statsDays dagen geleden (vast per dag, dus gelijk op elke chart).
@@ -1187,8 +1187,12 @@ f_tablePos(string s) =>
         => position.top_right
 
 // 2.4.0: checklist-blok (donker, felle kleuren, hoog contrast op een lichte chart)
-var table checkTable = table.new(f_tablePos(noTradePosStr), 3, 20, bgcolor=#161A25, frame_width=1, frame_color=#464C5C, border_width=1, border_color=#161A25)
-var table debugTable = table.new(position.bottom_right, 1, 1, border_width=0)
+// 2.4.1: TradingView toont per schermpositie alleen de laatst aangemaakte
+// tabel, ook als die leeg is. Daarom wordt elke tabel alleen aangemaakt als de
+// bijbehorende functie aan staat; anders kan een lege tabel (bijv. de
+// statistiek op dezelfde positie) het checklist-blok verbergen.
+var table checkTable = showTradeTable ? table.new(f_tablePos(noTradePosStr), 3, 20, bgcolor=#161A25, frame_width=1, frame_color=#464C5C, border_width=1, border_color=#161A25) : na
+var table debugTable = showDebug ? table.new(position.bottom_right, 1, 1, border_width=0) : na
 
 ckBg    = #161A25
 ckHead  = #2C3242
@@ -1251,8 +1255,10 @@ if barstate.islast
     for lb in gLabels
         label.delete(lb)
     gLabels.clear()
-    table.clear(checkTable, 0, 0, 2, 19)
-    table.clear(debugTable, 0, 0)
+    if showTradeTable
+        table.clear(checkTable, 0, 0, 2, 19)
+    if showDebug
+        table.clear(debugTable, 0, 0)
 
     Sig sigNow = na
     if earlyLong or earlyShort
@@ -1483,10 +1489,10 @@ if barstate.islast
 // ze verschillen alleen in de standaardwaarden.
 // ============================================================
 assetOk = str.contains(str.upper(syminfo.ticker), "NAS100") or str.contains(str.upper(syminfo.ticker), "US100")
-var table assetWarn = table.new(position.bottom_center, 1, 1, border_width=0)
+var table assetWarn = not assetOk ? table.new(position.bottom_center, 1, 1, border_width=0) : na
 if barstate.islast
-    table.clear(assetWarn, 0, 0)
     if not assetOk
+        table.clear(assetWarn, 0, 0)
         table.cell(assetWarn, 0, 0, "Let op: dit script is voor Nasdaq, dit is " + syminfo.ticker + ". Gebruik het andere script of controleer alle instellingen.", text_color=color.black, text_size=size.normal, bgcolor=color.rgb(252, 228, 214))
 
 // ============================================================
@@ -1499,7 +1505,7 @@ stOk    = stParts.size() == 29
 f_st(int i) => stOk ? int(str.tonumber(stParts.get(i + 2))) : 0
 stFrom  = stOk ? int(str.tonumber(stParts.get(0))) : int(na)
 
-var table statsTable = table.new(f_tablePos(statsPosStr), 5, 24, bgcolor=color.white, frame_width=1, frame_color=color.new(color.gray, 40), border_width=1, border_color=color.new(color.gray, 85))
+var table statsTable = not showStats ? na : table.new(f_tablePos(statsPosStr), 5, 24, bgcolor=color.white, frame_width=1, frame_color=color.new(color.gray, 40), border_width=1, border_color=color.new(color.gray, 85))
 statsTxt = statsSizeStr == "Groot" ? size.large : statsSizeStr == "Normaal" ? size.normal : size.small
 
 f_stCell(int col, int row, string txt, color bg, bool left = false, string tip = "", bool dim = false) =>
@@ -1522,8 +1528,8 @@ f_stTitle(int row, string txt, color bg, string tip = "", bool dim = false) =>
 f_hh(int h) => (h < 10 ? "0" : "") + str.tostring(h) + ":00"
 
 if barstate.islast
-    table.clear(statsTable, 0, 0, 4, 23)
     if showStats
+        table.clear(statsTable, 0, 0, 4, 23)
         cHdr   = color.new(color.gray, 80)
         cTot   = color.new(color.gray, 65)
         cLong  = color.new(longColor, 90)
@@ -1594,7 +1600,7 @@ if barstate.islast
 // Toont alleen instellingen die afwijken van de standaardwaarden van dit
 // script (de vergelijkingswaarden hieronder zijn die standaardwaarden).
 // ============================================================
-var table setTable = table.new(position.top_center, 3, 40, bgcolor=color.white, frame_width=1, frame_color=color.new(color.gray, 40), border_width=1, border_color=color.new(color.gray, 85))
+var table setTable = not showSettings ? na : table.new(position.top_center, 3, 40, bgcolor=color.white, frame_width=1, frame_color=color.new(color.gray, 40), border_width=1, border_color=color.new(color.gray, 85))
 var array<string> setName = array.new<string>()
 var array<string> setCur  = array.new<string>()
 var array<string> setDef  = array.new<string>()
@@ -1610,8 +1616,8 @@ f_setCell(int col, int row, string txt, color bg, bool left = false) =>
     table.cell(setTable, col, row, txt, text_color=color.black, text_size=size.small, bgcolor=bg, text_halign=left ? text.align_left : text.align_right)
 
 if barstate.islast
-    table.clear(setTable, 0, 0, 2, 39)
     if showSettings
+        table.clear(setTable, 0, 0, 2, 39)
         setName.clear()
         setCur.clear()
         setDef.clear()

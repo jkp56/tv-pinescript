@@ -3,6 +3,17 @@
 Alle noemenswaardige wijzigingen aan `trade_lines.pine` worden hier bijgehouden.
 Versienummering volgt [Semantic Versioning](https://semver.org/lang/nl/) (MAJOR.MINOR.PATCH).
 
+## 2.3.0 — 2026-12-17 (v2-bestanden)
+
+### Correcties
+- **Statistiek: vaste periode in dagen in plaats van "alle berekende candles".** Op de Nasdaq rekent het script op de feed van de chart. Op de 30m-chart vraagt het dan hetzelfde symbool en timeframe op als de chart, en TradingView gebruikt daarvoor de bars van de chart zelf, zonder de grens van 5000 candles. Met 10000 chart-bars werd de periode daar twee keer zo lang (2115 breakouts tegen 1170 op de 15m-chart). Het aantal bars, de feed en het timeframe bepalen nu niet meer welke periode geteld wordt.
+- **Nasdaq: 15m- en 30m-chart gaven verschillende Targets.** Breakouts waren gelijk (1066), maar "mogelijk" niet (456 tegen 488, alleen door de Range-check). Om dezelfde reden als hierboven begon de 30m-berekening op de 30m-chart veel eerder dan op de 15m-chart. De 1h/4h-niveaus voor Targets bouwen zich op vanaf het begin van de berekening, dus een langere geschiedenis gaf soms een ander Target. De berekening (signalen en de 1h/4h-niveaus) begint nu op elke chart op hetzelfde moment: 10 dagen vóór het begin van de statistiek. **Gevolg voor de signalen:** Targets op 1h/4h komen alleen nog uit niveaus die in die periode (standaard ca. 150 dagen) zijn ontstaan, niet uit oudere niveaus. Ook XAUUSD verandert daardoor iets.
+
+### Nieuw
+- **Statistiek: periode (dagen terug)**, standaard 140. De telling begint om 00:00 Nederlandse tijd, zoveel dagen geleden. Daardoor geven alle charts exact dezelfde periode, ook als ze op een ander moment van de dag geladen zijn. De kop toont de echte begindatum. Is er minder data dan gevraagd, dan wordt de kop oranje met "minder dan … dagen data".
+- **Statistiek-tabel: deel "andere variant" duidelijker.** Het deel staat nu los, met een lege regel ervoor. Het heeft een eigen kop over de hele breedte ("Andere variant: 30m-candle ook door het level") en eigen kolomkoppen: "30m ook door", "30m mogelijk", "Alleen 30m mogelijk", "%". Voorheen stonden "Mogelijk / Bestaat / Alleen 30m" in dezelfde kolommen als "Mogelijk / Niet / Totaal" erboven, waardoor "Alleen 30m" voor een totaal kon worden aangezien. Ook "Niet mogelijk door" heeft nu een lege regel ervoor.
+- De standaard is 140 en niet 150: de berekening heeft vooraf ca. 10 dagen nodig om Support/Resistance op te bouwen, en 5000 30m-candles beslaan ca. 153 dagen.
+
 ## 2.2.0 — 2026-12-17 (v2-bestanden)
 
 ### Nieuw

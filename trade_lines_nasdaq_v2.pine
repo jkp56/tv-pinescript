@@ -1,5 +1,5 @@
 //@version=6
-// Versie: 2.2.0 - zie CHANGELOG.md voor de wijzigingsgeschiedenis.
+// Versie: 2.3.0 - zie CHANGELOG.md voor de wijzigingsgeschiedenis.
 //
 // Alle berekeningen (Support/Resistance, Targets, signalen, SL, TP en de
 // Range-check) draaien via request.security() altijd op het 30m-timeframe van
@@ -21,7 +21,7 @@ indicator("Trade Lijnen Nasdaq v2 (SL/S/R)", overlay=true, max_lines_count=30, m
 // ============================================================
 // VERSIE-INFO
 // ============================================================
-scriptVersion = input.string("2.2.0", "Versie", options=["2.2.0"], group="Info")
+scriptVersion = input.string("2.3.0", "Versie", options=["2.3.0"], group="Info")
 showDebug     = input.bool(false, "Toon statusregel (welke candle, welk signaal, definitief of niet)", group="Info", tooltip="Een regel rechtsonder: de laatst afgesloten 30m-candle van de rekenfeed, het getoonde signaal en of de definitieve 15m-candles binnen zijn. Handig om twee charts te vergelijken.")
 showSettings  = input.bool(false, "Toon afwijkende instellingen", group="Info", tooltip="Tabel bovenaan in het midden met alleen de instellingen die afwijken van de standaardwaarden van dit script, plus de chart, de tickgrootte van de chart en de rekenfeed. Kleuren, posities en andere weergave-instellingen staan er niet in. De instelling Calculated bars (tab Berekening) kan een script niet uitlezen.")
 
@@ -367,6 +367,22 @@ f_autoTargetSupport(maxScan, supportLevel, minDistance, excludeReversal) =>
 // 1.26.0: 10 i.p.v. 40 doorgeven en per kant maximaal htfMaxKeep levels
 // bewaren (het verst van de koers liggende level valt af), om geheugen te
 // sparen. Het Target is vrijwel altijd een van de eerste paar levels.
+// 2.1.0: breakout-statistiek (instellingen hier, omdat de telling in f_calc30m zit)
+showStats    = input.bool(false, "Toon breakout-statistiek", group="Statistiek", tooltip="Tabel met het aantal breakouts over de berekende periode (ca. 5000 30m-candles van de rekenfeed), per richting en per breakout-candle, mogelijk / niet mogelijk. Telt met precies dezelfde regels en de huidige instellingen als de signalen op de chart.")
+statsFromHr  = input.int(6, "Statistiek: vanaf uur (NL-tijd)", minval=0, maxval=23, group="Statistiek", tooltip="Alleen breakouts op 30m-candles die in dit tijdvak beginnen (Europe/Amsterdam) worden geteld; 'vanaf' groter dan 'tot' loopt over middernacht. 0 tot 24 = de hele dag. 6 tot 22 = candles van 06:00 t/m 21:30; een breakout die om 22:00 sluit telt dus nog mee. De signalen zelf veranderen niet: een signaal buiten dit tijdvak kan nog steeds een later signaal blokkeren of laten doorschuiven.")
+statsToHr    = input.int(22, "Statistiek: tot uur (NL-tijd)", minval=1, maxval=24, group="Statistiek")
+statsPosStr  = input.string("Linksonder", "Positie statistiek", options=["Rechtsboven", "Rechtsmidden", "Rechtsonder", "Middenboven", "Middenonder", "Linksboven", "Linksmidden", "Linksonder"], group="Statistiek")
+statsSizeStr = input.string("Klein", "Tekstgrootte statistiek", options=["Klein", "Normaal", "Groot"], group="Statistiek")
+statsDays    = input.int(140, "Statistiek: periode (dagen terug)", minval=1, maxval=300, group="Statistiek", tooltip="De telling begint om 00:00 (NL-tijd) op de dag zoveel dagen geleden, op elke chart, elk timeframe en elke feed gelijk. Zo zijn de cijfers van twee charts exact te vergelijken. De berekening heeft vooraf ca. 10 dagen nodig om Support/Resistance op te bouwen; is er minder data dan gevraagd, dan toont de tabel de echte begindatum met een waarschuwing.")
+// Begin van de statistiek: 00:00 NL-tijd, statsDays dagen geleden (vast per dag, dus gelijk op elke chart).
+f_statsStart() =>
+    t0 = timenow - statsDays * 86400000
+    timestamp("Europe/Amsterdam", year(t0, "Europe/Amsterdam"), month(t0, "Europe/Amsterdam"), dayofmonth(t0, "Europe/Amsterdam"), 0, 0)
+// 2.3.0: de berekening (signalen en de 1h/4h-niveaus voor Targets) begint op elke chart op hetzelfde
+// moment: 10 dagen voor het begin van de statistiek. Anders hangt de uitkomst af van hoeveel bars er
+// beschikbaar zijn, en dat verschilt per feed en timeframe (rekent het script op de feed van de chart,
+// dan gebruikt TradingView op de 30m-chart de bars van de chart en negeert het calc_bars_count).
+f_calcStart() => f_statsStart() - 10 * 86400000
 htfMaxOut  = 10
 htfMaxKeep = 150
 
@@ -379,7 +395,7 @@ f_htfLevels() =>
     var array<int>   sT = array.new<int>()
     var array<int>   sB = array.new<int>()
     var array<bool>  sW = array.new<bool>()
-    if bar_index >= 2
+    if bar_index >= 2 and time >= f_calcStart()
         o   = open[1]
         c   = close[1]
         h   = high[1]
@@ -512,12 +528,6 @@ f_tradeCheck(float entry, float sl, float target, int dir, float body2, float br
 // ============================================================
 calcBarsCount = 5000
 
-// 2.1.0: breakout-statistiek (instellingen hier, omdat de telling in f_calc30m zit)
-showStats    = input.bool(false, "Toon breakout-statistiek", group="Statistiek", tooltip="Tabel met het aantal breakouts over de berekende periode (ca. 5000 30m-candles van de rekenfeed), per richting en per breakout-candle, mogelijk / niet mogelijk. Telt met precies dezelfde regels en de huidige instellingen als de signalen op de chart.")
-statsFromHr  = input.int(6, "Statistiek: vanaf uur (NL-tijd)", minval=0, maxval=23, group="Statistiek", tooltip="Alleen breakouts op 30m-candles die in dit tijdvak beginnen (Europe/Amsterdam) worden geteld; 'vanaf' groter dan 'tot' loopt over middernacht. 0 tot 24 = de hele dag. 6 tot 22 = candles van 06:00 t/m 21:30; een breakout die om 22:00 sluit telt dus nog mee. De signalen zelf veranderen niet: een signaal buiten dit tijdvak kan nog steeds een later signaal blokkeren of laten doorschuiven.")
-statsToHr    = input.int(22, "Statistiek: tot uur (NL-tijd)", minval=1, maxval=24, group="Statistiek")
-statsPosStr  = input.string("Linksonder", "Positie statistiek", options=["Rechtsboven", "Rechtsmidden", "Rechtsonder", "Middenboven", "Middenonder", "Linksboven", "Linksmidden", "Linksonder"], group="Statistiek")
-statsSizeStr = input.string("Klein", "Tekstgrootte statistiek", options=["Klein", "Normaal", "Groot"], group="Statistiek")
 
 f_calc30m() =>
     var float resistance       = na
@@ -636,7 +646,7 @@ f_calc30m() =>
     [h1RL, h1RT, h1SL, h1ST, h1Start] = request.security(calcTicker, "60", f_htfLevels(), lookahead=barmerge.lookahead_off)
     [h4RL, h4RT, h4SL, h4ST, h4Start] = request.security(calcTicker, "240", f_htfLevels(), lookahead=barmerge.lookahead_off)
 
-    if barstate.isconfirmed
+    if barstate.isconfirmed and time >= f_calcStart()
         barTime       := time
 
         // --- Resistance / Support / Targets ---
@@ -839,11 +849,12 @@ f_calc30m() =>
             shortReasonText := sReason
 
         // --- 2.1.0: breakout-statistiek (alleen tellen, verandert niets aan de signalen) ---
-        if na(stFirst)
+        stStart = f_statsStart()
+        if na(stFirst) and time >= stStart
             stFirst := time
         stHr = hour(time, "Europe/Amsterdam")
         stIn = statsFromHr < statsToHr ? (stHr >= statsFromHr and stHr < statsToHr) : (stHr >= statsFromHr or stHr < statsToHr)
-        if (bullishBreakNow or bearishBreakNow) and stIn
+        if (bullishBreakNow or bearishBreakNow) and stIn and time >= stStart
             bool   isL    = bullishBreakNow
             bool   hasTgt = isL ? not na(prevTargetResistance) : not na(prevTargetSupport)
             bool   ok     = hasTgt and (isL ? longTradeOk : shortTradeOk)
@@ -1347,7 +1358,7 @@ stOk    = stParts.size() == 27
 f_st(int i) => stOk ? int(str.tonumber(stParts.get(i + 2))) : 0
 stFrom  = stOk ? int(str.tonumber(stParts.get(0))) : int(na)
 
-var table statsTable = table.new(f_tablePos(statsPosStr), 5, 20, bgcolor=color.white, frame_width=1, frame_color=color.new(color.gray, 40), border_width=1, border_color=color.new(color.gray, 85))
+var table statsTable = table.new(f_tablePos(statsPosStr), 5, 24, bgcolor=color.white, frame_width=1, frame_color=color.new(color.gray, 40), border_width=1, border_color=color.new(color.gray, 85))
 statsTxt = statsSizeStr == "Groot" ? size.large : statsSizeStr == "Normaal" ? size.normal : size.small
 
 f_stCell(int col, int row, string txt, color bg, bool left = false, string tip = "", bool dim = false) =>
@@ -1370,7 +1381,7 @@ f_stTitle(int row, string txt, color bg, string tip = "", bool dim = false) =>
 f_hh(int h) => (h < 10 ? "0" : "") + str.tostring(h) + ":00"
 
 if barstate.islast
-    table.clear(statsTable, 0, 0, 4, 19)
+    table.clear(statsTable, 0, 0, 4, 23)
     if showStats
         cHdr   = color.new(color.gray, 80)
         cTot   = color.new(color.gray, 65)
@@ -1386,9 +1397,10 @@ if barstate.islast
         lNo = f_st(1) + f_st(3) + f_st(5)
         sOk = f_st(10) + f_st(12) + f_st(14)
         sNo = f_st(11) + f_st(13) + f_st(15)
+        stShort = not na(stFrom) and stFrom - f_statsStart() > 4 * 86400000
         period = na(stFrom) ? "-" : str.format_time(stFrom, "dd-MM-yy", "Europe/Amsterdam") + " t/m " + str.format_time(calcBarTime, "dd-MM-yy", "Europe/Amsterdam")
         uren   = statsFromHr == 0 and statsToHr == 24 ? "hele dag" : f_hh(statsFromHr) + "-" + f_hh(statsToHr) + " NL"
-        f_stTitle(0, "Breakouts  " + period, cHdr, "Alle breakouts over de berekende 30m-candles van de rekenfeed" + srcTag + ", met de huidige instellingen.")
+        f_stTitle(0, "Breakouts  " + period + (stShort ? "  ⚠ minder dan " + str.tostring(statsDays) + " dagen data" : ""), stShort ? color.rgb(252, 228, 214) : cHdr, "Alle breakouts over de berekende 30m-candles van de rekenfeed" + srcTag + ", met de huidige instellingen.")
         f_stTitle(1, uren + srcTag, cHdr, "Alleen breakouts op 30m-candles die in dit tijdvak beginnen (instelling in groep Statistiek).", true)
         f_stCell(0, 2, "", cHdr, true)
         f_stCell(1, 2, "Mogelijk", cHdr)
@@ -1403,24 +1415,27 @@ if barstate.islast
         f_stRow(8, "Short", sOk, sNo, cShrtT)
         f_stRow(9, "Totaal", lOk + sOk, lNo + sNo, cTot)
         // Andere variant
-        f_stCell(0, 10, "Andere variant " + altName, cHdr, true, "Hoe vaak bij dezelfde breakout ook de " + altName + "-candle door het level sloot ('Bestaat') en hoe vaak die " + altName + "-trade mogelijk was. 'Alleen " + altName + "': het signaal zelf was niet mogelijk, de " + altName + "-variant wel.")
-        f_stCell(1, 10, "Mogelijk", cHdr)
-        f_stCell(2, 10, "Bestaat", cHdr)
-        f_stCell(3, 10, "Alleen " + altName, cHdr)
-        f_stCell(4, 10, "%", cHdr)
-        f_stCell(0, 11, "Long", cLong, true)
-        f_stCell(1, 11, str.tostring(f_st(7)), cLong)
-        f_stCell(2, 11, str.tostring(f_st(6)), cLong)
-        f_stCell(3, 11, str.tostring(f_st(9)), cLong)
-        f_stCell(4, 11, f_stPct(f_st(7), f_st(6)), cLong)
-        f_stCell(0, 12, "Short", cShort, true)
-        f_stCell(1, 12, str.tostring(f_st(17)), cShort)
-        f_stCell(2, 12, str.tostring(f_st(16)), cShort)
-        f_stCell(3, 12, str.tostring(f_st(19)), cShort)
-        f_stCell(4, 12, f_stPct(f_st(17), f_st(16)), cShort)
-        // Redenen
-        f_stTitle(13, "Niet mogelijk door", cHdr, "Een trade kan meer redenen tegelijk hebben, dus de som kan groter zijn dan 'Niet'.")
-        int rr = 14
+        // Andere variant: eigen kop over de hele breedte en eigen kolomkoppen, met een lege regel ervoor.
+        f_stTitle(10, " ", cNote)
+        f_stTitle(11, "Andere variant: " + altName + "-candle ook door het level", cHdr, "Bij dezelfde breakout: hoe vaak sloot ook de " + altName + "-candle voorbij het level, hoe vaak was die " + altName + "-trade mogelijk, en hoe vaak was alleen de " + altName + "-trade mogelijk (het signaal zelf niet). % = " + altName + " mogelijk / " + altName + " ook door.")
+        f_stCell(0, 12, "", cHdr, true)
+        f_stCell(1, 12, altName + " ook door", cHdr)
+        f_stCell(2, 12, altName + " mogelijk", cHdr)
+        f_stCell(3, 12, "Alleen " + altName + " mogelijk", cHdr)
+        f_stCell(4, 12, "%", cHdr)
+        f_stCell(0, 13, "Long", cLong, true)
+        f_stCell(1, 13, str.tostring(f_st(6)), cLong)
+        f_stCell(2, 13, str.tostring(f_st(7)), cLong)
+        f_stCell(3, 13, str.tostring(f_st(9)), cLong)
+        f_stCell(4, 13, f_stPct(f_st(7), f_st(6)), cLong)
+        f_stCell(0, 14, "Short", cShort, true)
+        f_stCell(1, 14, str.tostring(f_st(16)), cShort)
+        f_stCell(2, 14, str.tostring(f_st(17)), cShort)
+        f_stCell(3, 14, str.tostring(f_st(19)), cShort)
+        f_stCell(4, 14, f_stPct(f_st(17), f_st(16)), cShort)
+        f_stTitle(15, " ", cNote)
+        f_stTitle(16, "Niet mogelijk door", cHdr, "Een trade kan meer redenen tegelijk hebben, dus de som kan groter zijn dan 'Niet'.")
+        int rr = 17
         array<string> rNames = array.from("te weinig Range", "R boven max", "rejection", "close niet voorbij level", "geen Target")
         array<int>    rIdx   = array.from(21, 22, 23, 20, 24)
         for k = 0 to 4
@@ -1430,8 +1445,8 @@ if barstate.islast
                 f_stCell(1, rr, str.tostring(n), cNote)
                 f_stCell(4, rr, f_stPct(n, lNo + sNo), cNote, false, "Deel van alle 'Niet'")
                 rr += 1
-        if rr == 14
-            f_stTitle(14, "-", cNote, "", true)
+        if rr == 17
+            f_stTitle(17, "-", cNote, "", true)
 
 // ============================================================
 // 2.2.0: AFWIJKENDE INSTELLINGEN
@@ -1489,6 +1504,7 @@ if barstate.islast
         f_setN("Commissie per lot ($)", commPerLot, 0)
         f_setN("Statistiek: vanaf uur", statsFromHr, 6)
         f_setN("Statistiek: tot uur", statsToHr, 22)
+        f_setN("Statistiek: dagen terug", statsDays, 140)
         cHdr = color.new(color.gray, 80)
         cDif = color.rgb(255, 242, 204)
         f_setCell(0, 0, "Instellingen v" + scriptVersion, cHdr, true)

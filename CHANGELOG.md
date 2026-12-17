@@ -3,6 +3,12 @@
 Alle noemenswaardige wijzigingen aan `trade_lines.pine` worden hier bijgehouden.
 Versienummering volgt [Semantic Versioning](https://semver.org/lang/nl/) (MAJOR.MINOR.PATCH).
 
+## 2.4.2 — 2026-12-17 (v2-bestanden)
+
+### Correcties
+- **Labels vielen over elkaar.** Lag een SL, TP of "doorbroken" vlak bij een level (bijv. Short SL 26755.13 en Resistance 26755.63), dan schoof het ene label over het andere. Liggen ze nu binnen een halve ATR(14) van elkaar, dan staat de tekst van het hoogste boven de lijn en van het laagste eronder.
+- **Rejection 15m in het checklist-blok leesbaar.** In plaats van een negatief aantal ticks staat er nu "tegen (… ticks)" als de 2e 15m-candle tegen de richting in sloot, "mee (… ticks)" als hij met de richting mee sloot, of "doji".
+
 ## 2.4.1 — 2026-12-17 (v2-bestanden)
 
 ### Correcties

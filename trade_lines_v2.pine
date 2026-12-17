@@ -1,5 +1,5 @@
 //@version=6
-// Versie: 2.4.1 - zie CHANGELOG.md voor de wijzigingsgeschiedenis.
+// Versie: 2.4.2 - zie CHANGELOG.md voor de wijzigingsgeschiedenis.
 //
 // Alle berekeningen (Support/Resistance, Targets, signalen, SL, TP en de
 // Range-check) draaien via request.security() altijd op het 30m-timeframe van
@@ -21,7 +21,7 @@ indicator("Trade Lijnen XAUUSD v2 (SL/S/R)", overlay=true, max_lines_count=30, m
 // ============================================================
 // VERSIE-INFO
 // ============================================================
-scriptVersion = input.string("2.4.1", "Versie", options=["2.4.1"], group="Info")
+scriptVersion = input.string("2.4.2", "Versie", options=["2.4.2"], group="Info")
 showDebug     = input.bool(false, "Toon statusregel (welke candle, welk signaal, definitief of niet)", group="Info", tooltip="Een regel rechtsonder: de laatst afgesloten 30m-candle van de rekenfeed, het getoonde signaal en of de definitieve 15m-candles binnen zijn. Handig om twee charts te vergelijken.")
 showSettings  = input.bool(false, "Toon afwijkende instellingen", group="Info", tooltip="Tabel bovenaan in het midden met alleen de instellingen die afwijken van de standaardwaarden van dit script, plus de chart, de tickgrootte van de chart en de rekenfeed. Kleuren, posities en andere weergave-instellingen staan er niet in. De instelling Calculated bars (tab Berekening) kan een script niet uitlezen.")
 
@@ -1230,7 +1230,8 @@ f_ckCol(int col, int dir, float lvl, float entry, float sl, float r, float tp, f
     if na(rejT)
         f_ck(col, 8, "-  (alleen 30m)", ckDim)
     else
-        f_ckMark(col, 8, rejT < rejectionTicks, rejectionOn, str.tostring(rejT, "#") + " ticks")
+        // 2.4.2: rejT > 0 = 2e 15m-candle sloot tegen de richting in, < 0 = mee
+        f_ckMark(col, 8, rejT < rejectionTicks, rejectionOn, rejT > 0 ? "tegen (" + str.tostring(rejT, "#") + " ticks)" : rejT < 0 ? "mee (" + str.tostring(-rejT, "#") + " ticks)" : "doji")
     f_ck(col, 9, str.tostring(entry, format.mintick), color.white)
     f_ck(col, 10, str.tostring(sl, format.mintick) + "  (" + str.tostring(r / slDistUnitSize, "#.#") + " " + slDistUnitName + ")", dir == 1 ? ckGreen : ckRed)
     f_ck(col, 11, str.tostring(r, format.mintick) + "  ($" + str.tostring(r * quoteToUsd, "0.00") + ")", color.white)
@@ -1238,6 +1239,21 @@ f_ckCol(int col, int dir, float lvl, float entry, float sl, float r, float tp, f
     if showLots
         [lots, riskUsd, tooSmall] = f_lots(r)
         f_ck(col, 14, str.tostring(lots, "0.00") + " lot  ($" + str.tostring(riskUsd, "0.00") + ")" + (tooSmall ? "  ⚠ min. lot" : ""), tooSmall ? ckAmber : color.white)
+
+// 2.4.2: liggen een signaal-label (doorbroken, SL, TP) en een label van een
+// level (Resistance, Support, Targets) vlak bij elkaar, dan komt de tekst van
+// het hoogste boven de lijn en van het laagste eronder, zodat ze niet over
+// elkaar vallen. "Vlak bij" = binnen een halve ATR(14) van de chart.
+lblNear = ta.atr(14) * 0.5
+
+f_lblSep(label a, label b) =>
+    if not na(a) and not na(b) and not na(lblNear)
+        ya = label.get_y(a)
+        yb = label.get_y(b)
+        if math.abs(ya - yb) < lblNear
+            aUp = ya >= yb
+            label.set_style(a, aUp ? label.style_label_lower_left : label.style_label_upper_left)
+            label.set_style(b, aUp ? label.style_label_upper_left : label.style_label_lower_left)
 
 f_hhmm(int t) =>
     na(t) ? "-" : str.format_time(t, "HH:mm", "Europe/Amsterdam")
@@ -1475,6 +1491,11 @@ if barstate.islast
             label.set_style(breakLabel, flipAbove ? label.style_label_upper_left : label.style_label_lower_left)
             f_ln(startT, maxPx, labelTime, maxPx, extend.none, flipColor, line.style_dotted, 1)
             f_lb(labelTime, maxPx, "Te ver zonder flip " + str.tostring(flipMaxRR, "#.##") + "R" + srcTag + ": " + str.tostring(maxPx, format.mintick), color.new(flipColor, 100), label.style_label_left, flipColor)
+
+        // --- 2.4.2: signaal-labels niet over de labels van de levels ---
+        for sigLbl in array.from(breakLabel, slLabel, tpLabel)
+            for lvLbl in array.from(rNameLabel, sNameLabel, trNameLabel, tsNameLabel)
+                f_lblSep(sigLbl, lvLbl)
 
     // --- 2.0.0: statusregel (debug) ---
     if showDebug

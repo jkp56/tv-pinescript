@@ -1,5 +1,5 @@
 //@version=6
-// Versie: 2.3.0 - zie CHANGELOG.md voor de wijzigingsgeschiedenis.
+// Versie: 2.4.0 - zie CHANGELOG.md voor de wijzigingsgeschiedenis.
 //
 // Alle berekeningen (Support/Resistance, Targets, signalen, SL, TP en de
 // Range-check) draaien via request.security() altijd op het 30m-timeframe van
@@ -21,7 +21,7 @@ indicator("Trade Lijnen Nasdaq v2 (SL/S/R)", overlay=true, max_lines_count=30, m
 // ============================================================
 // VERSIE-INFO
 // ============================================================
-scriptVersion = input.string("2.3.0", "Versie", options=["2.3.0"], group="Info")
+scriptVersion = input.string("2.4.0", "Versie", options=["2.4.0"], group="Info")
 showDebug     = input.bool(false, "Toon statusregel (welke candle, welk signaal, definitief of niet)", group="Info", tooltip="Een regel rechtsonder: de laatst afgesloten 30m-candle van de rekenfeed, het getoonde signaal en of de definitieve 15m-candles binnen zijn. Handig om twee charts te vergelijken.")
 showSettings  = input.bool(false, "Toon afwijkende instellingen", group="Info", tooltip="Tabel bovenaan in het midden met alleen de instellingen die afwijken van de standaardwaarden van dit script, plus de chart, de tickgrootte van de chart en de rekenfeed. Kleuren, posities en andere weergave-instellingen staan er niet in. De instelling Calculated bars (tab Berekening) kan een script niet uitlezen.")
 
@@ -130,9 +130,22 @@ maxRPoints     = input.float(1000.0, "Maximaal toegestane R (punten)", minval=0.
 rejectionOn    = input.bool(false, "Rejection candle (15m) maakt trade ongeldig (alleen bij 30m-signaal)", group="Trade Mogelijkheid")
 rejectionTicks   = input.int(350, "Rejection candle: minimale tegengestelde body (ticks)", minval=1, group="Trade Mogelijkheid")
 tpColor        = input.color(color.new(color.blue, 0), "Kleur TP-lijn", group="Trade Mogelijkheid")
-noTradeColor   = input.color(color.new(color.orange, 0), "Kleur 'Trade niet mogelijk'-blok", group="Trade Mogelijkheid")
-showTradeTable = input.bool(true, "Toon tabel 15m/30m en 'Trade niet mogelijk'-blok", group="Trade Mogelijkheid", tooltip="Uit: geen tabel en geen blok rechtsboven. Signalen, lijnen en labels blijven gewoon werken.")
-noTradePosStr  = input.string("Rechtsboven", "Positie 'Trade niet mogelijk'-blok", options=["Rechtsboven", "Rechtsmidden", "Rechtsonder", "Middenboven", "Middenonder", "Linksboven", "Linksmidden", "Linksonder"], group="Trade Mogelijkheid")
+// 2.4.0: twee extra regels voor de breakout-candle (standaard aan). De
+// checklist toont de gemeten waarde altijd; alleen als de regel aan staat,
+// maakt hij de trade niet mogelijk (ook in de statistiek).
+colorRuleOn    = input.bool(true, "Breakout-candle moet de juiste kleur hebben (Long bullish, Short bearish)", group="Trade Mogelijkheid", tooltip="Aan: sluit de breakout-candle tegen de richting in (of als doji: open = close), dan is de trade niet mogelijk. Gemeten op de candle waarvan de close de breakout bepaalt: de 15m-candle bij een 15m-signaal, de hele 30m-candle (open 1e 15m, close 2e 15m) bij een 30m-signaal. De checklist toont de kleur ook als deze regel uit staat.")
+bodyRuleOn     = input.bool(true, "Breakout-candle: minimale body (% van de candle)", group="Trade Mogelijkheid", tooltip="Aan: is de body (open - close) kleiner dan dit percentage van de hele candle (high - low), dan is de trade niet mogelijk. Zelfde candle als bij de kleur-regel. De checklist toont het percentage ook als deze regel uit staat.")
+bodyMinPct     = input.float(50, "Minimale body (%)", minval=1, maxval=100, step=5, group="Trade Mogelijkheid")
+
+// ============================================================
+// 2.4.0: CHECKLIST-BLOK (vervangt de tabel 15m/30m en het 'Trade niet
+// mogelijk'-blok) en LABELSTIJL
+// ============================================================
+showTradeTable = input.bool(true, "Toon checklist-blok", group="Checklist en labels", tooltip="Donker blok met het oordeel, de checks van de laatste breakout (✓ / ✗), entry, SL, R, TP en lotgrootte. Bij een breakout om :00/:30 naast elkaar de 15m- en de 30m-variant. Zonder actief signaal: de levels en de laatste breakout. Uit: geen blok; signalen, lijnen en labels blijven gewoon werken.")
+noTradePosStr  = input.string("Linksonder", "Positie checklist-blok", options=["Rechtsboven", "Rechtsmidden", "Rechtsonder", "Middenboven", "Middenonder", "Linksboven", "Linksmidden", "Linksonder"], group="Checklist en labels")
+checkSizeStr   = input.string("Normaal", "Tekstgrootte checklist-blok", options=["Klein", "Normaal", "Groot"], group="Checklist en labels")
+labelModeStr   = input.string("Compact", "Labelstijl", options=["Compact", "Uitgebreid"], group="Checklist en labels", tooltip="Compact: gekleurde labels met alleen naam en prijs (zoals 'Resistance 3685.57'); de details (pivot, Range, feed, pips, $, lotgrootte) staan in de tooltip (muis op het label) en in het checklist-blok. De labels van Resistance, Support en de Targets staan rechts van de laatste candle. Uitgebreid: de labels van versie 2.3.0, met alle tekst op de chart.")
+labelOffset    = input.int(6, "Compact: labels van de levels zoveel candles rechts van de laatste candle", minval=0, maxval=100, group="Checklist en labels")
 
 // Flip-hulplijnen (alleen visueel, beslissen niets), vanaf de flip-candle
 // (de eerstvolgende candle na de breakout-candle). "Flip" = 0,12 x de body
@@ -499,7 +512,12 @@ f_htfPick(array<float> lv, array<int> tm, float ref, float minDistance, int dir,
 // 1.28.1: brkLevel = het doorbroken niveau (break-grens). Ligt de entry (close
 // van de breakout-candle) niet voorbij dat niveau, dan is er geen breakout en
 // is de trade niet mogelijk, ook als Range en R kloppen. na = geen controle.
-f_tradeCheck(float entry, float sl, float target, int dir, float body2, float brkLevel) =>
+// 2.4.0: o/h/l = open, high en low van de breakout-candle (close = entry),
+// voor de kleur- en body-regel.
+f_bodyPct(float o, float h, float l, float c) =>
+    h > l ? math.abs(c - o) / (h - l) * 100 : 0.0
+
+f_tradeCheck(float entry, float sl, float target, int dir, float body2, float brkLevel, float o, float h, float l) =>
     r           = (entry - sl) * dir
     rangeAvail  = (target - entry) * dir
     rangeNeeded = minRangeRR * r
@@ -508,6 +526,9 @@ f_tradeCheck(float entry, float sl, float target, int dir, float body2, float br
     rejTicks    = -body2 * dir / tickSize
     rejected    = rejectionOn and not na(body2) and rejTicks >= rejectionTicks
     noBreak     = not na(brkLevel) and (entry - brkLevel) * dir <= 0
+    bodyPct     = f_bodyPct(o, h, l, entry)
+    wrongColor  = colorRuleOn and not na(o) and (entry - o) * dir <= 0
+    smallBody   = bodyRuleOn and not na(o) and bodyPct < bodyMinPct
     string reason = ""
     if noBreak
         reason := "Close " + str.tostring(entry, format.mintick) + " niet voorbij level " + str.tostring(brkLevel, format.mintick)
@@ -517,7 +538,11 @@ f_tradeCheck(float entry, float sl, float target, int dir, float body2, float br
         reason := reason + (reason != "" ? "\n" : "") + "R " + str.tostring(r, format.mintick) + " > max " + str.tostring(maxRPoints, "#.##") + " punten"
     if rejected
         reason := reason + (reason != "" ? "\n" : "") + "Rejection candle 15m (" + str.tostring(rejTicks, "#") + " ticks >= " + str.tostring(rejectionTicks) + ")"
-    [entry + dir * tpRR * r, r > 0 ? rangeAvail / r : na, r, r > 0 and rangeOk and not rTooLarge and not rejected and not noBreak, reason]
+    if wrongColor
+        reason := reason + (reason != "" ? "\n" : "") + "Kleur: " + (entry == o ? "doji" : entry > o ? "bullish" : "bearish") + " candle bij " + (dir == 1 ? "Long" : "Short")
+    if smallBody
+        reason := reason + (reason != "" ? "\n" : "") + "Body " + str.tostring(bodyPct, "#") + "% < " + str.tostring(bodyMinPct, "#") + "%"
+    [entry + dir * tpRR * r, r > 0 ? rangeAvail / r : na, r, r > 0 and rangeOk and not rTooLarge and not rejected and not noBreak and not wrongColor and not smallBody, reason]
 
 // ============================================================
 // ALLE BEREKENINGEN op 30m (via request.security)
@@ -616,9 +641,10 @@ f_calc30m() =>
     //   +4/+5 2e 15m-candle (:00/:30) mogelijk/niet, +6 andere variant bestaat,
     //   +7 andere variant mogelijk, +8 beide mogelijk, +9 alleen de andere variant mogelijk.
     // Redenen 'niet mogelijk' (kunnen samen voorkomen): 20 close niet voorbij
-    //   level, 21 Range, 22 max R, 23 rejection, 24 geen Target.
-    // Naar de chart als tekst: "start,laatste breakout,n0,...,n24".
-    var array<int> stN = array.new<int>(25, 0)
+    //   level, 21 Range, 22 max R, 23 rejection, 24 geen Target,
+    //   25 kleur, 26 body (2.4.0).
+    // Naar de chart als tekst: "start,laatste breakout,n0,...,n26".
+    var array<int> stN = array.new<int>(27, 0)
     var int    stFirst = na
     var string stStr   = ""
 
@@ -767,6 +793,7 @@ f_calc30m() =>
         altClose = alt30 ? close : c15b
         altHigh  = alt30 ? high : h15b
         altLow   = alt30 ? low : l15b
+        altOpen  = alt30 ? open : o15b
         altBody2 = alt30 ? body2 : float(na)
         if bullishBreakNow or bearishBreakNow
             altValid := false
@@ -778,7 +805,7 @@ f_calc30m() =>
         altBreakL = altClose > bullishLevel
         altBreakS = altClose < bearishLevel
         if altOn and bullishBreakNow and altBreakL and not na(prevTargetResistance)
-            [aTp, aRangeRR, aR, aOk, aReason] = f_tradeCheck(altClose, altLow - slOffset, prevTargetResistance, 1, altBody2, bullishLevel)
+            [aTp, aRangeRR, aR, aOk, aReason] = f_tradeCheck(altClose, altLow - slOffset, prevTargetResistance, 1, altBody2, bullishLevel, altOpen, altHigh, altLow)
             altValid   := true
             altEntry   := altClose
             altSL      := altLow - slOffset
@@ -788,7 +815,7 @@ f_calc30m() =>
             altOk      := aOk
             altReason  := aReason
         if altOn and bearishBreakNow and altBreakS and not na(prevTargetSupport)
-            [aTp, aRangeRR, aR, aOk, aReason] = f_tradeCheck(altClose, altHigh + slOffset, prevTargetSupport, -1, altBody2, bearishLevel)
+            [aTp, aRangeRR, aR, aOk, aReason] = f_tradeCheck(altClose, altHigh + slOffset, prevTargetSupport, -1, altBody2, bearishLevel, altOpen, altHigh, altLow)
             altValid   := true
             altEntry   := altClose
             altSL      := altHigh + slOffset
@@ -829,7 +856,7 @@ f_calc30m() =>
 
         // --- Trade Mogelijkheid ---
         if bullishBreakNow and not na(prevTargetResistance)
-            [lTp, lRangeRR, lR, lOk, lReason] = f_tradeCheck(brkClose, brkLow - slOffset, prevTargetResistance, 1, brkBody2, bullishLevel)
+            [lTp, lRangeRR, lR, lOk, lReason] = f_tradeCheck(brkClose, brkLow - slOffset, prevTargetResistance, 1, brkBody2, bullishLevel, brkOpen, brkHigh, brkLow)
             longTP         := lTp
             longRangeRR    := lRangeRR
             longEntry      := brkClose
@@ -839,7 +866,7 @@ f_calc30m() =>
             longReasonText := lReason
 
         if bearishBreakNow and not na(prevTargetSupport)
-            [sTp, sRangeRR, sR, sOk, sReason] = f_tradeCheck(brkClose, brkHigh + slOffset, prevTargetSupport, -1, brkBody2, bearishLevel)
+            [sTp, sRangeRR, sR, sOk, sReason] = f_tradeCheck(brkClose, brkHigh + slOffset, prevTargetSupport, -1, brkBody2, bearishLevel, brkOpen, brkHigh, brkLow)
             shortTP         := sTp
             shortRangeRR    := sRangeRR
             shortEntry      := brkClose
@@ -879,6 +906,10 @@ f_calc30m() =>
                         stN.set(22, stN.get(22) + 1)
                     if str.contains(rsn, "Rejection")
                         stN.set(23, stN.get(23) + 1)
+                    if str.contains(rsn, "Kleur:")
+                        stN.set(25, stN.get(25) + 1)
+                    if str.contains(rsn, "Body ")
+                        stN.set(26, stN.get(26) + 1)
             stStr := str.tostring(stFirst) + "," + str.tostring(time)
             for v in stN
                 stStr := stStr + "," + str.tostring(v)
@@ -983,6 +1014,10 @@ type Sig
     float  body
     bool   ok     = false
     string why    = ""
+    // 2.4.0: voor de checklist (gemeten, ook als de regel uit staat)
+    float  bodyPct
+    bool   colOk  = false
+    float  rejT
     bool   aValid = false
     float  aEntry
     float  aSL
@@ -991,6 +1026,9 @@ type Sig
     float  aRng
     bool   aOk    = false
     string aWhy   = ""
+    float  aBodyPct
+    bool   aColOk = false
+    float  aRejT
 
 f_buildSig(int dir, int boTime, int half, bool early, float lvl, float tgt) =>
     Sig s = Sig.new(dir, boTime, half, early)
@@ -1018,7 +1056,7 @@ f_buildSig(int dir, int boTime, int half, bool early, float lvl, float tgt) =>
         o     = half == 2 ? o2 : o1
         body2 = half == 0 ? c2 - o2 : float(na)
         sl    = dir == 1 ? l - slOffset : h + slOffset
-        [tp, rng, r, ok, why] = f_tradeCheck(c, sl, tgt, dir, body2, lvl)
+        [tp, rng, r, ok, why] = f_tradeCheck(c, sl, tgt, dir, body2, lvl, o, h, l)
         s.entry := c
         s.sl    := sl
         s.tp    := tp
@@ -1027,6 +1065,9 @@ f_buildSig(int dir, int boTime, int half, bool early, float lvl, float tgt) =>
         s.body  := math.abs(c - o)
         s.ok    := ok
         s.why   := why
+        s.bodyPct := f_bodyPct(o, h, l, c)
+        s.colOk   := (c - o) * dir > 0
+        s.rejT    := na(body2) ? float(na) : -body2 * dir / tickSize
         // andere variant: 15m gekozen -> de 30m-candle (met rejection-check),
         // 30m gekozen -> de 2e 15m-candle. Close in beide gevallen die van de
         // 2e 15m-candle; bestaat alleen als die close door het level gaat.
@@ -1035,8 +1076,9 @@ f_buildSig(int dir, int boTime, int half, bool early, float lvl, float tgt) =>
             ah  = a30 ? h30 : h2
             al  = a30 ? l30 : l2
             ab2 = a30 ? c2 - o2 : float(na)
+            ao  = a30 ? o1 : o2
             asl = dir == 1 ? al - slOffset : ah + slOffset
-            [atp, arng, ar, aok, awhy] = f_tradeCheck(c2, asl, tgt, dir, ab2, lvl)
+            [atp, arng, ar, aok, awhy] = f_tradeCheck(c2, asl, tgt, dir, ab2, lvl, ao, ah, al)
             s.aValid := true
             s.aEntry := c2
             s.aSL    := asl
@@ -1045,6 +1087,9 @@ f_buildSig(int dir, int boTime, int half, bool early, float lvl, float tgt) =>
             s.aRng   := arng
             s.aOk    := aok
             s.aWhy   := awhy
+            s.aBodyPct := f_bodyPct(ao, ah, al, c2)
+            s.aColOk   := (c2 - ao) * dir > 0
+            s.aRejT    := na(ab2) ? float(na) : -ab2 * dir / tickSize
     s
 
 // Resistance / Support / Targets zoals ze getekend worden (ook voor Freeze).
@@ -1117,8 +1162,8 @@ f_ln(int x1, float y1, int x2, float y2, string ext, color col, string st, int w
     gLines.push(ln)
     ln
 
-f_lb(int x, float y, string txt, color bg, string st, color tc) =>
-    lb = label.new(x, y, txt, xloc.bar_time, yloc.price, bg, st, tc, size.small)
+f_lb(int x, float y, string txt, color bg, string st, color tc, string tip = "", bool bold = false) =>
+    lb = label.new(x, y, txt, xloc.bar_time, yloc.price, bg, st, tc, size.small, tooltip=tip, text_formatting=bold ? text.format_bold : text.format_none)
     gLabels.push(lb)
     lb
 
@@ -1141,14 +1186,55 @@ f_tablePos(string s) =>
         "Linksonder"   => position.bottom_left
         => position.top_right
 
-var table noTradeTable = table.new(f_tablePos(noTradePosStr), 3, 7, border_width=1, border_color=color.new(color.gray, 60))
-var table debugTable   = table.new(position.bottom_right, 1, 1, border_width=0)
+// 2.4.0: checklist-blok (donker, felle kleuren, hoog contrast op een lichte chart)
+var table checkTable = table.new(f_tablePos(noTradePosStr), 3, 20, bgcolor=#161A25, frame_width=1, frame_color=#464C5C, border_width=1, border_color=#161A25)
+var table debugTable = table.new(position.bottom_right, 1, 1, border_width=0)
 
-f_status(bool ok, string why) =>
-    ok ? "mogelijk" : "niet mogelijk" + (why != "" ? ":\n" + why : "")
+ckBg    = #161A25
+ckHead  = #2C3242
+ckLbl   = #D6DBE6
+ckGreen = #00E676
+ckRed   = #FF5252
+ckAmber = #FFD600
+ckBlue  = #40C4FF
+ckDim   = #878D9E
+ckOkBg  = #00E676
+ckNoBg  = #D50000
+ckSize  = checkSizeStr == "Groot" ? size.large : checkSizeStr == "Klein" ? size.small : size.normal
 
-f_dualCell(int col, int row, string txt, color bg, bool bold = false) =>
-    table.cell(noTradeTable, col, row, txt, text_color=color.black, text_halign=col == 0 ? text.align_left : text.align_right, text_size=size.normal, bgcolor=bg, text_formatting=bold ? text.format_bold : text.format_none)
+f_ck(int col, int row, string txt, color tc, color bg = #161A25, bool bold = false, string tip = "") =>
+    table.cell(checkTable, col, row, txt, text_color=tc, text_size=ckSize, text_halign=text.align_left, bgcolor=bg, text_formatting=bold ? text.format_bold : text.format_none, tooltip=tip)
+
+// Een check: ✓ of ✗ met de gemeten waarde. Staat de regel uit, dan grijs met "(uit)".
+f_ckMark(int col, int row, bool ok, bool ruleOn, string val) =>
+    f_ck(col, row, (ok ? "✓" : "✗") + (val != "" ? "  " + val : "") + (ruleOn ? "" : "  (uit)"), not ruleOn ? ckDim : ok ? ckGreen : ckRed)
+
+f_sgn(float x) =>
+    na(x) ? "-" : (x >= 0 ? "+" : "") + str.tostring(x, format.mintick)
+
+f_dt(int t) =>
+    na(t) ? "-" : str.format_time(t, "dd-MM HH:mm", "Europe/Amsterdam")
+
+// Eén kolom van het checklist-blok (de getekende variant of de andere).
+f_ckCol(int col, int dir, float lvl, float entry, float sl, float r, float tp, float rng, bool ok, string why, float bodyPct, bool colOk, float rejT) =>
+    f_ck(col, 2, ok ? "TRADEN" : "NIET TRADEN", ok ? color.black : color.white, ok ? ckOkBg : ckNoBg, true, ok ? "" : why)
+    dBrk = (entry - lvl) * dir
+    f_ckMark(col, 3, dBrk > 0, true, f_sgn(dBrk))
+    f_ckMark(col, 4, colOk, colorRuleOn, colOk ? (dir == 1 ? "bullish" : "bearish") : "tegen / doji")
+    f_ckMark(col, 5, bodyPct >= bodyMinPct, bodyRuleOn, str.tostring(bodyPct, "#") + "%")
+    f_ckMark(col, 6, not (r > maxRPoints), maxROn, str.tostring(r, format.mintick))
+    f_ckMark(col, 7, rng >= minRangeRR, true, f_fmtRR(rng) + "R")
+    if na(rejT)
+        f_ck(col, 8, "-  (alleen 30m)", ckDim)
+    else
+        f_ckMark(col, 8, rejT < rejectionTicks, rejectionOn, str.tostring(rejT, "#") + " ticks")
+    f_ck(col, 9, str.tostring(entry, format.mintick), color.white)
+    f_ck(col, 10, str.tostring(sl, format.mintick) + "  (" + str.tostring(r / slDistUnitSize, "#.#") + " " + slDistUnitName + ")", dir == 1 ? ckGreen : ckRed)
+    f_ck(col, 11, str.tostring(r, format.mintick) + "  ($" + str.tostring(r * quoteToUsd, "0.00") + ")", color.white)
+    f_ck(col, 12, str.tostring(tp, format.mintick), ckBlue)
+    if showLots
+        [lots, riskUsd, tooSmall] = f_lots(r)
+        f_ck(col, 14, str.tostring(lots, "0.00") + " lot  ($" + str.tostring(riskUsd, "0.00") + ")" + (tooSmall ? "  ⚠ min. lot" : ""), tooSmall ? ckAmber : color.white)
 
 f_hhmm(int t) =>
     na(t) ? "-" : str.format_time(t, "HH:mm", "Europe/Amsterdam")
@@ -1165,7 +1251,7 @@ if barstate.islast
     for lb in gLabels
         label.delete(lb)
     gLabels.clear()
-    table.clear(noTradeTable, 0, 0, 2, 6)
+    table.clear(checkTable, 0, 0, 2, 19)
     table.clear(debugTable, 0, 0)
 
     Sig sigNow = na
@@ -1184,6 +1270,14 @@ if barstate.islast
     Lv  lv = frozen ? fLv : lvNow
 
     // --- Resistance / Support / Target-lijnen + labels ---
+    // 2.4.0: labelstijl Compact = gevulde labels, details in de tooltip.
+    compactLbl = labelModeStr == "Compact"
+    lblResBg   = #D32F2F
+    lblSupBg   = #00873C
+    lblTrBg    = #FFCDD2
+    lblTrTxt   = #B71C1C
+    lblTsBg    = #C8F0D2
+    lblTsTxt   = #14642A
     label rNameLabel  = na
     label sNameLabel  = na
     label trNameLabel = na
@@ -1194,10 +1288,24 @@ if barstate.islast
         f_ln(lv.trPT, lv.tr, lv.barTime, lv.tr, extend.right, color.new(color.red, 40), line.style_solid, 2)
         f_ln(lv.tsPT, lv.ts, lv.barTime, lv.ts, extend.right, color.new(color.green, 40), line.style_solid, 2)
         // Range (1.23.1: alleen bij de Targets): van Resistance/Support tot het eigen Target.
-        rNameLabel  := f_lb(lv.barTime, lv.res, f_nameText("Resistance", lv.rFb, lv.rBB, na), color.new(color.red, 100), label.style_label_left, labelTextColor)
-        sNameLabel  := f_lb(lv.barTime, lv.sup, f_nameText("Support", lv.sFb, lv.sBB, na), color.new(color.green, 100), label.style_label_left, labelTextColor)
-        trNameLabel := f_lb(lv.barTime, lv.tr, f_nameText("Target Resistance", lv.trFb, lv.trBB, lv.tr - lv.res, lv.trSrc, lv.trPT), color.new(color.red, 100), label.style_label_left, labelTextColor)
-        tsNameLabel := f_lb(lv.barTime, lv.ts, f_nameText("Target Support", lv.tsFb, lv.tsBB, lv.sup - lv.ts, lv.tsSrc, lv.tsPT), color.new(color.green, 100), label.style_label_left, labelTextColor)
+        rTxt  = f_nameText("Resistance", lv.rFb, lv.rBB, na)
+        sTxt  = f_nameText("Support", lv.sFb, lv.sBB, na)
+        trTxt = f_nameText("Target Resistance", lv.trFb, lv.trBB, lv.tr - lv.res, lv.trSrc, lv.trPT)
+        tsTxt = f_nameText("Target Support", lv.tsFb, lv.tsBB, lv.sup - lv.ts, lv.tsSrc, lv.tsPT)
+        if compactLbl
+            // 2.4.0: gevulde labels rechts van de laatste candle; details in de tooltip.
+            xLv    = time + labelOffset * timeframe.in_seconds() * 1000
+            trSfx  = lv.trSrc != "" ? " (" + lv.trSrc + ")" : lv.trFb ? " (FB)" : ""
+            tsSfx  = lv.tsSrc != "" ? " (" + lv.tsSrc + ")" : lv.tsFb ? " (FB)" : ""
+            rNameLabel  := f_lb(xLv, lv.res, "Resistance " + str.tostring(lv.res, format.mintick) + (lv.rFb ? " (FB)" : ""), lblResBg, label.style_label_left, color.white, rTxt + ": " + str.tostring(lv.res, format.mintick), true)
+            sNameLabel  := f_lb(xLv, lv.sup, "Support " + str.tostring(lv.sup, format.mintick) + (lv.sFb ? " (FB)" : ""), lblSupBg, label.style_label_left, color.white, sTxt + ": " + str.tostring(lv.sup, format.mintick), true)
+            trNameLabel := f_lb(xLv, lv.tr, "Target R " + str.tostring(lv.tr, format.mintick) + trSfx, lblTrBg, label.style_label_left, lblTrTxt, trTxt + ": " + str.tostring(lv.tr, format.mintick), true)
+            tsNameLabel := f_lb(xLv, lv.ts, "Target S " + str.tostring(lv.ts, format.mintick) + tsSfx, lblTsBg, label.style_label_left, lblTsTxt, tsTxt + ": " + str.tostring(lv.ts, format.mintick), true)
+        else
+            rNameLabel  := f_lb(lv.barTime, lv.res, rTxt, color.new(color.red, 100), label.style_label_left, labelTextColor)
+            sNameLabel  := f_lb(lv.barTime, lv.sup, sTxt, color.new(color.green, 100), label.style_label_left, labelTextColor)
+            trNameLabel := f_lb(lv.barTime, lv.tr, trTxt, color.new(color.red, 100), label.style_label_left, labelTextColor)
+            tsNameLabel := f_lb(lv.barTime, lv.ts, tsTxt, color.new(color.green, 100), label.style_label_left, labelTextColor)
 
     showSig = isSupportedTF and sg.dir != 0 and sg.ready
     isLong  = sg.dir == 1
@@ -1209,55 +1317,84 @@ if barstate.islast
     lineStart = (sg.half != 1 and is15Chart) ? sg.boTime + ms15 : sg.boTime
     labelTime = sg.boTime + lineLen * ms30
 
-    // --- "Trade niet mogelijk"-blok en tabel 15m/30m ---
+    // --- Trade niet mogelijk (bepaalt of de SL-lijn getekend wordt) ---
     string noTradeMsg = ""
     bool   dualShow   = false
     if showSig
         if not sg.ok and sg.why != ""
             noTradeMsg := (isLong ? "Long" : "Short") + " trade niet mogelijk" + tag15 + srcTag + "\n" + sg.why
         dualShow := not sg.early and sg.aValid
-        // 1.24.0: 15m en 30m allebei niet mogelijk -> geen tabel, alleen het
-        // korte blok. Beide redenen staan erin, eerst 15m, dan 30m.
+        // 1.24.0: 15m en 30m allebei niet mogelijk -> beide redenen, eerst 15m,
+        // dan 30m. 2.4.0: het checklist-blok toont dan gewoon beide kolommen.
         if dualShow and not sg.ok and not sg.aOk
-            dualShow := false
             is15p = sg.half != 0
             why15 = is15p ? sg.why : sg.aWhy
             why30 = is15p ? sg.aWhy : sg.why
             noTradeMsg := (isLong ? "Long" : "Short") + " trade niet mogelijk (15m en 30m)" + srcTag + "\n15m: " + why15 + "\n30m: " + why30
 
-    if showTradeTable and dualShow
-        // kolom 1 = 15m, kolom 2 = 30m; de getekende variant krijgt "◀ lijnen"
-        bgHead = color.rgb(217, 217, 217)
-        bgCell = color.rgb(255, 255, 255)
-        bgDraw = color.rgb(214, 226, 247)
-        is15p  = sg.half != 0
-        f_dualCell(0, 0, (isLong ? "Long" : "Short") + srcTag, bgHead, true)
-        for col = 1 to 2
-            is15col = col == 1
-            prim    = is15col == is15p
-            bg      = prim ? bgDraw : bgCell
-            ok      = prim ? sg.ok : sg.aOk
-            f_dualCell(col, 0, (is15col ? "15m" : "30m") + (prim ? " ◀ lijnen" : ""), prim ? bgDraw : bgHead, true)
-            f_dualCell(col, 1, str.tostring(prim ? sg.entry : sg.aEntry, format.mintick), bg)
-            f_dualCell(col, 2, str.tostring(prim ? sg.sl : sg.aSL, format.mintick), bg)
-            f_dualCell(col, 3, str.tostring(prim ? sg.r : sg.aR, format.mintick), bg)
-            f_dualCell(col, 4, str.tostring(prim ? sg.tp : sg.aTP, format.mintick), bg)
-            f_dualCell(col, 5, f_fmtRR(prim ? sg.rng : sg.aRng) + "R", bg)
-            f_dualCell(col, 6, f_status(ok, prim ? sg.why : sg.aWhy), ok ? color.rgb(198, 224, 180) : color.new(noTradeColor, 0))
-        f_dualCell(0, 1, "Entry", bgHead)
-        f_dualCell(0, 2, "SL", bgHead)
-        f_dualCell(0, 3, "R", bgHead)
-        f_dualCell(0, 4, "TP (" + str.tostring(tpRR, "#.##") + "R)", bgHead)
-        f_dualCell(0, 5, "Range", bgHead)
-        f_dualCell(0, 6, "Status", bgHead)
-    else if showTradeTable and noTradeMsg != ""
-        table.cell(noTradeTable, 0, 0, noTradeMsg, text_color=color.black, text_halign=text.align_left, text_size=size.normal, bgcolor=noTradeColor)
+    // --- 2.4.0: checklist-blok ---
+    if showTradeTable
+        if showSig
+            is15p  = sg.half != 0
+            dirCol = isLong ? ckGreen : ckRed
+            f_ck(0, 0, "Breakout" + srcTag, ckLbl, ckHead, true)
+            f_ck(1, 0, (isLong ? "LONG  " : "SHORT  ") + f_dt(sg.boTime + (sg.half == 2 ? ms15 : 0)) + (frozen ? "  · bevroren" : ""), dirCol, ckHead, true)
+            if dualShow
+                table.merge_cells(checkTable, 1, 0, 2, 0)
+            f_ck(0, 1, "Variant", ckLbl)
+            f_ck(0, 2, "Oordeel", ckLbl, ckBg, true)
+            f_ck(0, 3, "Close voorbij level", ckLbl)
+            f_ck(0, 4, "Juiste kleur", ckLbl)
+            f_ck(0, 5, "Body ≥ " + str.tostring(bodyMinPct, "#") + "%", ckLbl)
+            f_ck(0, 6, "R ≤ max (" + str.tostring(maxRPoints, "#.##") + ")", ckLbl)
+            f_ck(0, 7, "Ruimte ≥ " + str.tostring(minRangeRR, "#.##") + "R", ckLbl)
+            f_ck(0, 8, "Rejection 15m", ckLbl)
+            f_ck(0, 9, "Entry", ckLbl)
+            f_ck(0, 10, "SL", ckLbl)
+            f_ck(0, 11, "R", ckLbl)
+            f_ck(0, 12, "TP (" + str.tostring(tpRR, "#.##") + "R)", ckLbl)
+            f_ck(0, 13, "Target", ckLbl)
+            f_ck(1, 13, str.tostring(sg.tgt, format.mintick), color.white)
+            if dualShow
+                table.merge_cells(checkTable, 1, 13, 2, 13)
+            if showLots
+                f_ck(0, 14, "Lotgrootte", ckLbl)
+            // getekende variant
+            f_ck(1, 1, (sg.early ? "15m (vroeg)" : is15p ? "15m" : "30m") + (dualShow ? "  ◀ lijnen" : ""), color.white, ckHead, true)
+            f_ckCol(1, sg.dir, sg.lvl, sg.entry, sg.sl, sg.r, sg.tp, sg.rng, sg.ok, sg.why, sg.bodyPct, sg.colOk, sg.rejT)
+            // andere variant (breakout om :00/:30)
+            if dualShow
+                f_ck(2, 1, is15p ? "30m" : "15m", ckLbl, ckHead)
+                f_ckCol(2, sg.dir, sg.lvl, sg.aEntry, sg.aSL, sg.aR, sg.aTP, sg.aRng, sg.aOk, sg.aWhy, sg.aBodyPct, sg.aColOk, sg.aRejT)
+        else
+            // geen actief signaal: de levels en de laatste breakout
+            f_ck(0, 0, "Oordeel", ckLbl, ckHead, true)
+            f_ck(1, 0, sg.dir != 0 ? "WACHT op 15m-candles" : "GEEN SIGNAAL", ckAmber, ckHead, true)
+            bkOk = calcBreakSide ? calcLongTradeOk : calcShortTradeOk
+            f_ck(0, 1, "Laatste breakout" + srcTag, ckLbl)
+            f_ck(1, 1, na(calcBreakTime) ? "-" : (calcBreakSide ? "LONG  " : "SHORT  ") + f_dt(calcBreakTime + (calcSigHalf == 2 ? ms15 : 0)) + (bkOk ? "  ✓ mogelijk" : "  ✗ niet"), na(calcBreakTime) ? ckDim : calcBreakSide ? ckGreen : ckRed)
+            f_ck(0, 2, "Koers", ckLbl)
+            f_ck(1, 2, str.tostring(close, format.mintick), color.white)
+            f_ck(0, 3, "Target R", ckLbl)
+            f_ck(1, 3, na(lv.tr) ? "-" : str.tostring(lv.tr, format.mintick) + "  (" + f_sgn(lv.tr - close) + ")", #FF8A80)
+            f_ck(0, 4, "Resistance", ckLbl)
+            f_ck(1, 4, na(lv.res) ? "-" : str.tostring(lv.res, format.mintick) + "  (" + f_sgn(lv.res - close) + ")", ckRed)
+            f_ck(0, 5, "Support", ckLbl)
+            f_ck(1, 5, na(lv.sup) ? "-" : str.tostring(lv.sup, format.mintick) + "  (" + f_sgn(lv.sup - close) + ")", ckGreen)
+            f_ck(0, 6, "Target S", ckLbl)
+            f_ck(1, 6, na(lv.ts) ? "-" : str.tostring(lv.ts, format.mintick) + "  (" + f_sgn(lv.ts - close) + ")", #B9F6CA)
+            f_ck(0, 7, "Range S - R", ckLbl)
+            f_ck(1, 7, na(lv.res) or na(lv.sup) ? "-" : str.tostring(lv.res - lv.sup, format.mintick), color.white)
+            if frozen
+                f_ck(0, 8, "Bevroren", ckLbl)
+                f_ck(1, 8, "ja (instelling uit/aan = reset)", ckAmber)
 
     if showSig and showSL
         sideCol = isLong ? longColor : shortColor
 
         // --- Break-lijn + target-lijn bij de break ---
-        label breakLabel = f_lb(labelTime, sg.lvl, (isLong ? "Resistance" : "Support") + " doorbroken" + tag15 + srcTag + ": " + str.tostring(sg.lvl, format.mintick), color.new(color.black, 100), label.style_label_left, labelTextColor)
+        brkTxt = (isLong ? "Resistance" : "Support") + " doorbroken" + tag15 + srcTag + ": " + str.tostring(sg.lvl, format.mintick)
+        label breakLabel = compactLbl ? f_lb(labelTime, sg.lvl, (isLong ? "R" : "S") + " doorbroken " + str.tostring(sg.lvl, format.mintick) + tag15, #212121, label.style_label_left, color.white, brkTxt, true) : f_lb(labelTime, sg.lvl, brkTxt, color.new(color.black, 100), label.style_label_left, labelTextColor)
         f_ln(lineStart, sg.lvl, labelTime, sg.lvl, extend.left, color.black, line.style_dashed, 1)
         if not na(sg.tgt)
             f_ln(lineStart, sg.tgt, labelTime, sg.tgt, extend.left, isLong ? color.red : color.green, line.style_dotted, 1)
@@ -1275,9 +1412,10 @@ if barstate.islast
             if not na(mergeLbl)
                 txt = label.get_text(mergeLbl)
                 if not str.contains(txt, "bij break")
-                    label.set_text(mergeLbl, txt + " = Target bij break")
+                    label.set_text(mergeLbl, txt + (compactLbl ? " = bij break" : " = Target bij break"))
             else
-                label tgtBreakLbl = f_lb(labelTime, sg.tgt, "Target " + (isLong ? "Resistance" : "Support") + " bij break" + srcTag + ": " + str.tostring(sg.tgt, format.mintick), color.new(color.black, 100), label.style_label_left, labelTextColor)
+                tbTxt = "Target " + (isLong ? "Resistance" : "Support") + " bij break" + srcTag + ": " + str.tostring(sg.tgt, format.mintick)
+                label tgtBreakLbl = compactLbl ? f_lb(labelTime, sg.tgt, "Target bij break " + str.tostring(sg.tgt, format.mintick), #E0E0E0, label.style_label_left, color.black, tbTxt, true) : f_lb(labelTime, sg.tgt, tbTxt, color.new(color.black, 100), label.style_label_left, labelTextColor)
                 if not na(srLbl) and not na(curSR)
                     tgtAbove = sg.tgt > curSR
                     label.set_style(tgtBreakLbl, tgtAbove ? label.style_label_lower_left : label.style_label_upper_left)
@@ -1287,17 +1425,18 @@ if barstate.islast
         label slLabel = na
         if noTradeMsg == ""
             f_ln(lineStart, sg.sl, labelTime, sg.sl, extend.none, sideCol, line.style_dashed, 2)
-            slLabel := f_lb(labelTime, sg.sl, (isLong ? "Long SL" : "Short SL") + tag15 + srcTag + ": " + str.tostring(sg.sl, format.mintick) + f_slDistText(sg.r), color.new(sideCol, 80), label.style_label_left, sideCol)
+            slTxt = (isLong ? "Long SL" : "Short SL") + tag15 + srcTag + ": " + str.tostring(sg.sl, format.mintick) + f_slDistText(sg.r)
+            slLabel := compactLbl ? f_lb(labelTime, sg.sl, (isLong ? "Long SL " : "Short SL ") + str.tostring(sg.sl, format.mintick) + tag15, sideCol, label.style_label_left, color.white, slTxt, true) : f_lb(labelTime, sg.sl, slTxt, color.new(sideCol, 80), label.style_label_left, sideCol)
 
         // --- BO-marker bij de breakout-candle (ook als de trade niet mogelijk is) ---
-        f_lb(lineStart, sg.sl, "BO" + tag15 + f_slUsdText(sg.r), color.new(sideCol, 0), isLong ? label.style_label_up : label.style_label_down, color.white)
+        f_lb(lineStart, sg.sl, "BO" + tag15 + (compactLbl ? "" : f_slUsdText(sg.r)), color.new(sideCol, 0), isLong ? label.style_label_up : label.style_label_down, color.white, "BO" + tag15 + srcTag + f_slUsdText(sg.r))
 
         // --- TP-lijn ---
         label tpLabel = na
         if sg.ok
             tpText = "TP" + tag15 + srcTag + " (" + str.tostring(tpRR, "#.##") + " R/R): " + str.tostring(sg.tp, format.mintick) + " · Entry " + str.tostring(sg.entry, format.mintick) + " · R " + str.tostring(sg.r, format.mintick) + " · Range " + f_fmtRR(sg.rng) + "R" + (showLots ? f_lotText(sg.r) : "")
             f_ln(lineStart, sg.tp, labelTime, sg.tp, extend.none, tpColor, line.style_dashed, 2)
-            tpLabel := f_lb(labelTime, sg.tp, tpText, color.new(tpColor, 80), label.style_label_left, tpColor)
+            tpLabel := compactLbl ? f_lb(labelTime, sg.tp, "TP " + str.tostring(sg.tp, format.mintick) + " (" + str.tostring(tpRR, "#.##") + "R)" + tag15, tpColor, label.style_label_left, color.white, tpText, true) : f_lb(labelTime, sg.tp, tpText, color.new(tpColor, 80), label.style_label_left, tpColor)
 
         // --- 1.18.1: SL/TP van de ANDERE variant (dun gestippeld) ---
         if showAltLines and dualShow and sg.aOk
@@ -1307,9 +1446,11 @@ if barstate.islast
             aSlCol   = color.new(sideCol, 35)
             aTpCol   = color.new(tpColor, 35)
             f_ln(altStart, sg.aSL, labelTime, sg.aSL, extend.none, aSlCol, line.style_dotted, 1)
-            altSlLabel = f_lb(labelTime, sg.aSL, (isLong ? "Long SL" : "Short SL") + altTag + srcTag + ": " + str.tostring(sg.aSL, format.mintick) + f_slDistText(sg.aR), color.new(color.black, 100), label.style_label_left, aSlCol)
+            aSlTxt = (isLong ? "Long SL" : "Short SL") + altTag + srcTag + ": " + str.tostring(sg.aSL, format.mintick) + f_slDistText(sg.aR)
+            altSlLabel = f_lb(labelTime, sg.aSL, compactLbl ? "SL" + altTag + " " + str.tostring(sg.aSL, format.mintick) : aSlTxt, color.new(color.black, 100), label.style_label_left, aSlCol, aSlTxt)
             f_ln(altStart, sg.aTP, labelTime, sg.aTP, extend.none, aTpCol, line.style_dotted, 1)
-            altTpLabel = f_lb(labelTime, sg.aTP, "TP" + altTag + srcTag + ": " + str.tostring(sg.aTP, format.mintick) + " · R " + str.tostring(sg.aR, format.mintick), color.new(color.black, 100), label.style_label_left, aTpCol)
+            aTpTxt = "TP" + altTag + srcTag + ": " + str.tostring(sg.aTP, format.mintick) + " · R " + str.tostring(sg.aR, format.mintick)
+            altTpLabel = f_lb(labelTime, sg.aTP, compactLbl ? "TP" + altTag + " " + str.tostring(sg.aTP, format.mintick) : aTpTxt, color.new(color.black, 100), label.style_label_left, aTpCol, aTpTxt)
             if not na(slLabel)
                 label.set_style(altSlLabel, sg.aSL > sg.sl ? label.style_label_lower_left : label.style_label_upper_left)
             if not na(tpLabel)
@@ -1351,10 +1492,10 @@ if barstate.islast
 // ============================================================
 // 2.1.0: BREAKOUT-STATISTIEK
 // De tellers komen uit f_calc30m (zelfde regels en instellingen als de
-// signalen), als tekst "start,laatste breakout,n0,...,n24".
+// signalen), als tekst "start,laatste breakout,n0,...,n26".
 // ============================================================
 stParts = str.split(na(calcStats) ? "" : calcStats, ",")
-stOk    = stParts.size() == 27
+stOk    = stParts.size() == 29
 f_st(int i) => stOk ? int(str.tonumber(stParts.get(i + 2))) : 0
 stFrom  = stOk ? int(str.tonumber(stParts.get(0))) : int(na)
 
@@ -1436,9 +1577,9 @@ if barstate.islast
         f_stTitle(15, " ", cNote)
         f_stTitle(16, "Niet mogelijk door", cHdr, "Een trade kan meer redenen tegelijk hebben, dus de som kan groter zijn dan 'Niet'.")
         int rr = 17
-        array<string> rNames = array.from("te weinig Range", "R boven max", "rejection", "close niet voorbij level", "geen Target")
-        array<int>    rIdx   = array.from(21, 22, 23, 20, 24)
-        for k = 0 to 4
+        array<string> rNames = array.from("te weinig Range", "R boven max", "rejection", "kleur", "body te klein", "close niet voorbij level", "geen Target")
+        array<int>    rIdx   = array.from(21, 22, 23, 25, 26, 20, 24)
+        for k = 0 to 6
             n = f_st(rIdx.get(k))
             if n > 0
                 f_stCell(0, rr, rNames.get(k), cNote, true)
@@ -1498,6 +1639,9 @@ if barstate.islast
         f_setN("Max R (punten)", maxRPoints, 1000.0)
         f_setB("Rejection candle", rejectionOn, false)
         f_setN("Rejection (ticks)", rejectionTicks, 350)
+        f_setB("Kleur breakout-candle", colorRuleOn, true)
+        f_setB("Min. body breakout-candle", bodyRuleOn, true)
+        f_setN("Min. body (%)", bodyMinPct, 50)
         f_setN("Accountgrootte ($)", accountSize, 10000)
         f_setN("Risico per trade (%)", riskPct, 1.0)
         f_setN("Contractgrootte", contractSize, 1)

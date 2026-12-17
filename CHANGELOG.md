@@ -3,6 +3,19 @@
 Alle noemenswaardige wijzigingen aan `trade_lines.pine` worden hier bijgehouden.
 Versienummering volgt [Semantic Versioning](https://semver.org/lang/nl/) (MAJOR.MINOR.PATCH).
 
+## 2.4.0 — 2026-12-17 (v2-bestanden)
+
+### Nieuw
+- **Checklist-blok** (groep *Checklist en labels*, standaard aan, linksonder) vervangt de tabel 15m/30m en het oranje "Trade niet mogelijk"-blok. Donker, met felle kleuren voor goed contrast op een lichte chart.
+  - Bij een signaal: richting en tijd, variant, oordeel (TRADEN / NIET TRADEN, met de reden in de tooltip), checks met ✓/✗ en de gemeten waarde (close voorbij level, kleur, body %, R ≤ max, ruimte, rejection 15m), entry, SL, R, TP, Target en lotgrootte.
+  - Breakout om :00/:30: 15m en 30m naast elkaar, ook als beide niet mogelijk zijn (voorheen het korte blok).
+  - Zonder signaal: de laatste breakout, de koers, de levels met hun afstand tot de koers, en de range S - R.
+- **Regels voor de breakout-candle** (groep Trade Mogelijkheid, standaard aan): *juiste kleur* (Long bullish, Short bearish, doji = fout) en *minimale body* (standaard 50% van high - low). Staan ze aan, dan maken ze de trade niet mogelijk; ze tellen dan ook mee in de statistiek (redenen "kleur" en "body te klein") en in "Toon afwijkende instellingen". De checklist toont de gemeten waarde altijd. **Gevolg:** omdat ze standaard aan staan, zijn er minder trades "mogelijk" dan in 2.3.0, en verandert de statistiek.
+- **Labelstijl Compact** (standaard): gevulde labels met naam en prijs. Resistance en Support zijn vol rood/groen met witte tekst, de Targets lichtrood/lichtgroen met donkere tekst. SL, TP en "doorbroken" krijgen ook een gevuld label. De labels van de levels staan rechts van de laatste candle (standaard 6 candles). De details staan in de tooltip van het label en in het checklist-blok. *Uitgebreid* = de labels van 2.3.0.
+
+### Vervallen
+- Instelling *Kleur 'Trade niet mogelijk'-blok*.
+
 ## 2.3.0 — 2026-12-17 (v2-bestanden)
 
 ### Correcties

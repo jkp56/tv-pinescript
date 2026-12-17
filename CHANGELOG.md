@@ -3,6 +3,14 @@
 Alle noemenswaardige wijzigingen aan `trade_lines.pine` worden hier bijgehouden.
 Versienummering volgt [Semantic Versioning](https://semver.org/lang/nl/) (MAJOR.MINOR.PATCH).
 
+## 2.2.0 — 2026-12-17 (v2-bestanden)
+
+### Nieuw
+- **Toon afwijkende instellingen** (groep Info, standaard uit): een tabel bovenaan in het midden met alleen de instellingen die afwijken van de standaardwaarden van dit script (Nu / Standaard). Bovenaan staan ook de chart, de tickgrootte van de chart en de rekenfeed. Weergave-instellingen (kleuren, posities, lijnen tonen) staan er niet in. Handig om verschillen tussen charts of met een eerdere telling te verklaren; TradingView kan instellingen zelf niet exporteren.
+
+### Correcties
+- **Statistiek op de 15m-chart klopte niet voor het oudere deel van de periode.** De 15m-candles van de rekenfeed worden binnen de 30m-berekening opgehaald, en zijn maar zo ver terug beschikbaar als de chart zelf bars berekent. 5000 chart-bars is op de 30m-chart ca. 5 maanden, op de 15m-chart maar ca. 2,5 maand. Voor het oudere deel ontbraken daardoor de 15m-candles: vroege 15m-breakouts werden niet gezien en als 30m-breakout geteld. XAUUSD op 15m gaf 1013 breakouts (257 mogelijk), op 30m 1090 (332). Het script berekent nu 10000 chart-bars (`calc_bars_count` op `indicator()`); de 30m-berekening blijft 5000 candles, dus de periode verandert niet en 15m en 30m tellen nu hetzelfde (getest: 15m met 10000 bars → 1090 / 332). Huidige signalen waren niet geraakt: die vallen in de recente periode waarin de 15m-candles er wel zijn.
+
 ## 2.1.0 — 2026-12-17 (v2-bestanden)
 
 ### Nieuw

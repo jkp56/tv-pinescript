@@ -1,5 +1,5 @@
 //@version=6
-// Versie: 2.1.0 - zie CHANGELOG.md voor de wijzigingsgeschiedenis.
+// Versie: 2.2.0 - zie CHANGELOG.md voor de wijzigingsgeschiedenis.
 //
 // Alle berekeningen (Support/Resistance, Targets, signalen, SL, TP en de
 // Range-check) draaien via request.security() altijd op het 30m-timeframe van
@@ -16,13 +16,14 @@
 // opnieuw getekend.
 // Andere timeframes dan 15m en 30m worden niet ondersteund.
 // Versie voor XAUUSD (goud). De Nasdaq-versie is trade_lines_nasdaq_v2.pine: zelfde code, andere standaardwaarden.
-indicator("Trade Lijnen XAUUSD v2 (SL/S/R)", overlay=true, max_lines_count=30, max_labels_count=30, calc_bars_count=5000)
+indicator("Trade Lijnen XAUUSD v2 (SL/S/R)", overlay=true, max_lines_count=30, max_labels_count=30, calc_bars_count=10000)
 
 // ============================================================
 // VERSIE-INFO
 // ============================================================
-scriptVersion = input.string("2.1.0", "Versie", options=["2.1.0"], group="Info")
+scriptVersion = input.string("2.2.0", "Versie", options=["2.2.0"], group="Info")
 showDebug     = input.bool(false, "Toon statusregel (welke candle, welk signaal, definitief of niet)", group="Info", tooltip="Een regel rechtsonder: de laatst afgesloten 30m-candle van de rekenfeed, het getoonde signaal en of de definitieve 15m-candles binnen zijn. Handig om twee charts te vergelijken.")
+showSettings  = input.bool(false, "Toon afwijkende instellingen", group="Info", tooltip="Tabel bovenaan in het midden met alleen de instellingen die afwijken van de standaardwaarden van dit script, plus de chart, de tickgrootte van de chart en de rekenfeed. Kleuren, posities en andere weergave-instellingen staan er niet in. De instelling Calculated bars (tab Berekening) kan een script niet uitlezen.")
 
 // ============================================================
 // REKENFEED: alle berekeningen (levels, signalen, SL/TP, Range-check) kunnen
@@ -1430,3 +1431,84 @@ if barstate.islast
                 rr += 1
         if rr == 14
             f_stTitle(14, "-", cNote, "", true)
+
+// ============================================================
+// 2.2.0: AFWIJKENDE INSTELLINGEN
+// Toont alleen instellingen die afwijken van de standaardwaarden van dit
+// script (de vergelijkingswaarden hieronder zijn die standaardwaarden).
+// ============================================================
+var table setTable = table.new(position.top_center, 3, 40, bgcolor=color.white, frame_width=1, frame_color=color.new(color.gray, 40), border_width=1, border_color=color.new(color.gray, 85))
+var array<string> setName = array.new<string>()
+var array<string> setCur  = array.new<string>()
+var array<string> setDef  = array.new<string>()
+f_setAdd(string n, string c, string d) =>
+    if c != d
+        setName.push(n)
+        setCur.push(c)
+        setDef.push(d)
+f_setB(string n, bool c, bool d) => f_setAdd(n, c ? "aan" : "uit", d ? "aan" : "uit")
+f_setN(string n, float c, float d) => f_setAdd(n, str.tostring(c), str.tostring(d))
+f_setS(string n, string c, string d) => f_setAdd(n, c == "" ? "(leeg)" : c, d == "" ? "(leeg)" : d)
+f_setCell(int col, int row, string txt, color bg, bool left = false) =>
+    table.cell(setTable, col, row, txt, text_color=color.black, text_size=size.small, bgcolor=bg, text_halign=left ? text.align_left : text.align_right)
+
+if barstate.islast
+    table.clear(setTable, 0, 0, 2, 39)
+    if showSettings
+        setName.clear()
+        setCur.clear()
+        setDef.clear()
+        f_setB("Rekenfeed: andere feed", useSourceFeed, true)
+        f_setS("Rekenfeed: exchange-prefix", sourceExchange, "FX")
+        f_setB("Lijnen bevriezen", freezeOnValidTrade, false)
+        f_setN("SL: ticks van wick", tickOffset, 50)
+        f_setN("SL: actief na signaal (30m)", slSignalWindow, 1)
+        f_setN("Max bars terugzoeken", maxScanBars, 450)
+        f_setN("Fallback afstand Target (ticks)", autoTargetTicks, 1000)
+        f_setB("Target zoeken op 1h/4h", htfFallbackOn, true)
+        f_setN("Min. afstand Target (ticks)", minTargetDistance, 300)
+        f_setB("Reversal-candle uitsluiten", excludeReversalCandle, true)
+        f_setB("Body-tolerantie na overgang", bodyTolEnabled, false)
+        f_setN("Body-tolerantie (ticks)", bodyTolTicks, 50)
+        f_setB("Body-tolerantie latere candles", laterTolEnabled, false)
+        f_setN("Body-tol. latere candles (ticks)", laterTolTicks, 50)
+        f_setB("Dagsluiting: level = open", sessionGapOpen, true)
+        f_setN("Break-tolerantie (%)", breakPct, 0.01)
+        f_setS("Breakout om :00/:30", bkMode, "15m")
+        f_setB("Breakout op 1e 15m-candle", signal15On, true)
+        f_setN("TP: R/R", tpRR, 1.0)
+        f_setN("Min. R/R-ruimte in Range", minRangeRR, 1.5)
+        f_setB("Max R gebruiken", maxROn, true)
+        f_setN("Max R (punten)", maxRPoints, 10.0)
+        f_setB("Rejection candle", rejectionOn, false)
+        f_setN("Rejection (ticks)", rejectionTicks, 50)
+        f_setN("Accountgrootte ($)", accountSize, 10000)
+        f_setN("Risico per trade (%)", riskPct, 1.0)
+        f_setN("Contractgrootte", contractSize, 100)
+        f_setN("Commissie per lot ($)", commPerLot, 6)
+        f_setN("Statistiek: vanaf uur", statsFromHr, 6)
+        f_setN("Statistiek: tot uur", statsToHr, 22)
+        cHdr = color.new(color.gray, 80)
+        cDif = color.rgb(255, 242, 204)
+        f_setCell(0, 0, "Instellingen v" + scriptVersion, cHdr, true)
+        table.merge_cells(setTable, 0, 0, 2, 0)
+        f_setCell(0, 1, "Chart", color.white, true)
+        f_setCell(1, 1, syminfo.tickerid + " · " + timeframe.period + "m", color.white)
+        table.merge_cells(setTable, 1, 1, 2, 1)
+        f_setCell(0, 2, "Tick chart", color.white, true)
+        f_setCell(1, 2, str.tostring(syminfo.mintick), color.white)
+        table.merge_cells(setTable, 1, 2, 2, 2)
+        f_setCell(0, 3, "Rekenfeed", color.white, true)
+        f_setCell(1, 3, calcTicker, color.white)
+        table.merge_cells(setTable, 1, 3, 2, 3)
+        f_setCell(0, 4, "Afwijkend van standaard", cHdr, true)
+        f_setCell(1, 4, "Nu", cHdr)
+        f_setCell(2, 4, "Standaard", cHdr)
+        if setName.size() == 0
+            f_setCell(0, 5, "geen: alles staat op de standaardwaarden", color.white, true)
+            table.merge_cells(setTable, 0, 5, 2, 5)
+        else
+            for i = 0 to math.min(setName.size(), 34) - 1
+                f_setCell(0, 5 + i, setName.get(i), cDif, true)
+                f_setCell(1, 5 + i, setCur.get(i), cDif)
+                f_setCell(2, 5 + i, setDef.get(i), cDif)

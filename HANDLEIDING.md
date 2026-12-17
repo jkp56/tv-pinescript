@@ -73,6 +73,8 @@ Zet versie 2 naast versie 1 op dezelfde chart om ze een paar dagen te vergelijke
 
 Er worden alleen breakouts geteld op 30m-candles die tussen *vanaf uur* en *tot uur* beginnen (Nederlandse tijd, standaard 06:00–22:00). Een signaal buiten dat tijdvak kan een later signaal nog wel blokkeren of laten doorschuiven. Positie en tekstgrootte stel je in dezelfde groep in. Beweeg over een kop voor uitleg.
 
+**Afwijkende instellingen (v2.2.0).** TradingView kan de instellingen van een indicator niet exporteren. Zet daarom *Toon afwijkende instellingen* (groep Info) aan. Bovenaan in het midden verschijnt een tabel met de chart, de tickgrootte van de chart, de rekenfeed en alleen de instellingen die afwijken van de standaardwaarden van dit script. Weergave-instellingen zoals kleuren en posities staan er niet in. *Calculated bars* (tab Berekening) kan het script niet uitlezen; die hoort op 10000 te staan (standaard sinds v2.2.0). Met minder heeft de 15m-chart voor het oudere deel van de periode geen 15m-candles van de rekenfeed, en klopt de statistiek daar niet.
+
 ## 5. Alerts
 
 Het script geeft sinds v1.28.0 **geen alerts** meer (de `alert()`-aanroepen zijn verwijderd). Een bestaande TradingView-alert op deze indicator met de conditie *Any alert() function call* gaat dus niet meer af; verwijder die.
